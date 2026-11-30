@@ -146,7 +146,8 @@ through `--batch`. Dataset paths must stay available throughout the campaign.
 
 ## Check collection quality and train on DAS6
 
-After syncing the updated code, use the completed collection directly. Quality
+For the existing pilot, repair the global split using the next section first.
+After syncing the updated code, use the completed stratified collection directly. Quality
 checks are read-only with respect to collected data and run on CPU:
 
 ```bash
@@ -154,7 +155,7 @@ source "$HOME/nbhagat-workspace-env.sh"
 conda activate zerowam
 cd "$ZERO_WAM_ROOT"
 python -u experiments/scripts/noiseicl.py quality \
-  --directory experiments/stages/04_collect_pilot
+  --directory experiments/stages/04_collect_pilot_stratified
 ```
 
 The command checks every planned pair, context hashes/source digests, duplicate
@@ -166,7 +167,7 @@ and the ten highest-error examples. Errors exit with status 1. Missing simulator
 seeds are explained as a limitation of scene verification, not fabricated.
 There is no assumed reconstruction-error cutoff or claim of robot success.
 
-Reports are saved in `experiments/stages/04_collect_pilot/quality/`:
+Reports are saved in `experiments/stages/04_collect_pilot_stratified/quality/`:
 `summary.json`, `tasks.csv`, and `worst_examples.csv`. Use `--worst N` for more
 examples, `--output PATH` for a separate report directory, or `--metadata-only`
 for a quick record/group check that skips tensor contents.
@@ -177,7 +178,7 @@ but creates only one training job, with no simulator evaluation or seed requirem
 ```bash
 python experiments/scripts/noiseicl.py plan --stage 5 --training-only \
   --cluster das6 --directory experiments/stages/05_overfit \
-  --dataset experiments/stages/04_collect_pilot \
+  --dataset experiments/stages/04_collect_pilot_stratified \
   --overfit-pairs 100 --train-steps 500 --batch 8
 python experiments/scripts/noiseicl.py submit \
   --directory experiments/stages/05_overfit --limit 1
@@ -196,7 +197,7 @@ Once that diagnostic works, create a fresh full-training campaign:
 ```bash
 python experiments/scripts/noiseicl.py plan --stage 5 --training-only \
   --cluster das6 --directory experiments/stages/05_train \
-  --dataset experiments/stages/04_collect_pilot --train-steps 5000 --batch 64
+  --dataset experiments/stages/04_collect_pilot_stratified --train-steps 5000 --batch 64
 python experiments/scripts/noiseicl.py submit \
   --directory experiments/stages/05_train --limit 1
 ```
@@ -261,3 +262,13 @@ took about five minutes for 500 steps at batch 8; this baseline has 80 times as 
 training-example updates. Choose an allocation permitted by your DAS6 GPU window.
 Full training uses validation for checkpoint selection and reads test tensors only
 after that selection. This baseline is not an Optuna search.
+
+## Diagnose the learned predictor
+
+Run validation-only per-task noise accuracy, controlled demo swaps, and frozen
+backbone future-video replay with the existing checkpoint. See
+[learned_diagnostics.md](docs/learned_diagnostics.md) for the staged DAS6 commands,
+metrics, replay compatibility gate, preview layout, and resumable outputs.
+Use `noiseicl.py diagnose` to plan; the existing `submit` and `report` commands
+handle the resulting campaign. These checks do not require verified simulator
+seeds or start a live simulator.

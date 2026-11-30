@@ -48,7 +48,7 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv > "$RUN_DIR
 nvidia-smi --query-gpu=timestamp,index,memory.used,utilization.gpu --format=csv -l 2 > "$RUN_DIR/diagnostics/gpu.csv" &
 MONITOR_PID=$!
 KIND=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["kind"])' "$RUN_DIR/settings.json")
-if [[ "$KIND" == "train" ]]; then
+if [[ "$KIND" == "train" || "$KIND" == "adapter_diagnostics" ]]; then
     activate_experiment_environment zerowam
 else
     if [[ "$KIND" == "evaluate" ]]; then

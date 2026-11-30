@@ -83,6 +83,18 @@ def main():
         "--output", type=Path, required=True, help="Fresh dataset-view directory"
     )
     split.add_argument("--seed", type=int, default=1234)
+    diagnostics = commands.add_parser(
+        "diagnose", help="Plan validation accuracy, demo swaps, and frozen-model replay"
+    )
+    diagnostics.add_argument("--dataset", type=Path, required=True)
+    diagnostics.add_argument("--checkpoint", type=Path, required=True)
+    diagnostics.add_argument("--directory", type=Path, required=True)
+    diagnostics.add_argument("--cluster", choices=("das6", "snellius"), default="das6")
+    diagnostics.add_argument("--hours", type=float, default=3)
+    diagnostics.add_argument("--contexts-per-task", type=int, default=5)
+    diagnostics.add_argument("--repeats", type=int, default=3)
+    diagnostics.add_argument("--seed", type=int, default=1234)
+    diagnostics.add_argument("--previews-per-task", type=int, default=1)
     i = commands.add_parser("index")
     i.add_argument("--trajectories", type=Path, required=True)
     i.add_argument("--output", type=Path, required=True)
@@ -145,6 +157,28 @@ def main():
         elif args.command == "report":
             print(
                 json.dumps(report(args.directory, args.plots, args.campaigns), indent=2)
+            )
+        elif args.command == "diagnose":
+            from .diagnostics import plan_diagnostics
+
+            print(
+                "Freezing validation cases, demo swaps, and input hashes...", flush=True
+            )
+            manifest = plan_diagnostics(
+                args.directory,
+                args.dataset,
+                args.checkpoint,
+                args.cluster,
+                args.hours,
+                args.contexts_per_task,
+                args.repeats,
+                args.seed,
+                args.previews_per_task,
+            )
+            spec = manifest["diagnostics"]
+            print(
+                f"Planned {len(spec['cases'])} validation pairs, {len(spec['replay_ids'])} replay pairs, "
+                f"{len(manifest['jobs'])} jobs. No submission."
             )
         elif args.command == "resplit":
             from wan_va.noise_inversion.resplit import resplit_collection

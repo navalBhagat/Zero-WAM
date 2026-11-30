@@ -57,3 +57,5 @@ def test_source_snapshot_covers_new_runtime_and_cluster_jobs():
     assert "wan_va/noise_inversion/dataset.py" in recorded
     assert "wan_va/noise_inversion/humangen.py" in recorded
     assert "wan_va/noise_inversion/online.py" in recorded
+    assert "wan_va/noise_inversion/diagnostics.py" in recorded
+    assert "wan_va/noise_inversion/replay.py" in recorded

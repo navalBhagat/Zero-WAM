@@ -9,33 +9,7 @@ import random
 import torch
 
 from .adapter import AdapterConfig, NoiseAdapter
-from .dataset import SPLITS, load_examples as examples
-from .latents import reshape_latent
-
-
-def load_example(record, context, device):
-    tensors = torch.load(record["pair"], map_location="cpu", weights_only=True)
-    demo_record = torch.load(
-        context["demo_latent"], map_location="cpu", weights_only=True
-    )
-    demo = reshape_latent(demo_record["latent"], demo_record)
-    history = [
-        torch.load(path, map_location="cpu", weights_only=True)
-        for path in context["history"]
-    ]
-    if history:
-        robot = torch.cat([item["video"] for item in history], dim=2)
-        actions = torch.cat([item["actions"] for item in history], dim=2)
-    else:
-        robot = torch.load(context["initial"], map_location="cpu", weights_only=True)[
-            "initial_frame"
-        ]
-        actions = torch.zeros(1, 30, 1, 16, 1)
-    values = [tensors[key] for key in ("original", "recovered", "mask")]
-    values += [demo, robot, actions]
-    if not all(torch.isfinite(value).all() for value in values):
-        raise ValueError(f"Nonfinite training example: {record['pair']}")
-    return [value.to(device=device, dtype=torch.float32) for value in values]
+from .dataset import SPLITS, load_example, load_examples as examples
 
 
 def loss_for(model, record, context, device):

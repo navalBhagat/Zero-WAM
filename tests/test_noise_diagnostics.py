@@ -1,0 +1,397 @@
+"""Matched validation cases, demo swaps, replay gating, and restart behavior."""
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import sys
+
+import pytest
+import torch
+
+from experiments.noiseicl.diagnostics import plan_diagnostics
+from wan_va.noise_inversion.diagnostics import (
+    prepare_cases,
+    replay_sample,
+    run_adapter_diagnostics,
+)
+from wan_va.noise_inversion.records import file_sha256, read_json, save_json
+from wan_va.noise_inversion.replay import replay_pair, summarize_replays
+
+
+@pytest.fixture
+def collection(tmp_path):
+    root = tmp_path / "collection"
+    pairs = []
+    for task_index, task in enumerate(("adjust_bottle", "beat_block_hammer")):
+        for demo_index, split in enumerate(("train", "val", "val", "test")):
+            demo = tmp_path / task / f"{split}_{demo_index}.pt"
+            demo.parent.mkdir(exist_ok=True)
+            value = float(10 * task_index + demo_index + 1)
+            torch.save(dict(latent=torch.full((1, 48, 2, 4, 4), value)), demo)
+            initial = demo.with_name(f"initial_{demo_index}.pt")
+            torch.save(dict(initial_frame=torch.zeros(1, 48, 1, 4, 4)), initial)
+            history = demo.with_name(f"history_{demo_index}.pt")
+            torch.save(
+                dict(
+                    video=torch.zeros(1, 48, 2, 4, 4),
+                    actions=torch.zeros(1, 30, 2, 16, 1),
+                ),
+                history,
+            )
+            for chunk in (0, 1):
+                context = root / "contexts" / f"{task}_{demo_index}_{chunk}.json"
+                save_json(
+                    context,
+                    dict(
+                        task=task,
+                        split=split,
+                        demo_id=str(demo_index),
+                        demo_latent=str(demo),
+                        initial=str(initial),
+                        history=[str(history)] if chunk else [],
+                        chunk=chunk,
+                        trajectory_id=str(demo_index),
+                        scene_id=str(demo_index),
+                        simulator_seed=None,
+                    ),
+                )
+                for seed in (11, 22):
+                    pair_id = f"{task}_{demo_index}_{chunk}_{seed}"
+                    path = root / "pairs" / pair_id / "pair.pt"
+                    path.parent.mkdir(parents=True)
+                    original = torch.zeros(1, 48, 2, 4, 4)
+                    mask = torch.ones_like(original)
+                    if chunk == 0:
+                        mask[:, :, :1] = 0
+                    torch.save(
+                        dict(
+                            original=original,
+                            recovered=original + value,
+                            target=original + value,
+                            mask=mask,
+                            action_noise=torch.zeros(1, 30, 2, 16, 1),
+                        ),
+                        path,
+                    )
+                    metadata = dict(
+                        id=pair_id,
+                        context=str(context),
+                        context_sha256=file_sha256(context),
+                        split=split,
+                        seed=seed,
+                    )
+                    pairs.append(metadata)
+                    save_json(
+                        path.parent / "record.json",
+                        dict(
+                            metadata,
+                            pair=str(path),
+                            status="completed",
+                            fallback=False,
+                            source_digest="source",
+                            reconstruction_error=0.0,
+                        ),
+                    )
+    save_json(
+        root / "manifest.json",
+        dict(
+            stage="collect",
+            source_digest="source",
+            jobs=[dict(name="collect", kind="collect", pairs=pairs, submissions=[])],
+        ),
+    )
+    save_json(root / "jobs/collect/summary.json", dict(status="completed"))
+    checkpoint = tmp_path / "adapter.pt"
+    checkpoint.write_bytes(b"frozen checkpoint")
+    return root, checkpoint
+
+
+class DemoAdapter(torch.nn.Module):
+    def forward(self, noise, demo, robot, actions, chunk):
+        return noise + demo.mean()
+
+
+def test_validation_swaps_are_fixed_across_seeds_and_exclude_train_test(collection):
+    root, checkpoint = collection
+    cases, _ = prepare_cases(root, checkpoint)
+    assert len(cases) == 16
+    by_context = {}
+    for case in cases:
+        context = read_json(case["context"])
+        assert context["split"] == "val"
+        assert by_context.setdefault(case["context"], case["swaps"]) == case["swaps"]
+        for swap in case["swaps"]:
+            assert swap["same_task"] != context["demo_latent"]
+            assert Path(swap["same_task"]).parent.name == case["task"]
+            assert Path(swap["different_task"]).parent.name != case["task"]
+            assert "val_" in Path(swap["different_task"]).name
+    selected = replay_sample(cases, contexts_per_task=2)
+    assert len(selected) == 8  # two tasks, two histories, both seeds
+    assert selected == replay_sample(list(reversed(cases)), contexts_per_task=2)[::-1]
+
+
+def test_adapter_reports_demo_effects_and_resumes_without_recomputing(
+    collection, tmp_path
+):
+    root, checkpoint = collection
+    cases, inputs = prepare_cases(root, checkpoint)
+    spec = dict(
+        checkpoint=str(checkpoint),
+        inputs=inputs,
+        cases=cases,
+        repeats=3,
+        replay_ids=replay_sample(cases, contexts_per_task=1),
+    )
+    output = tmp_path / "diagnostics"
+    with patch(
+        "wan_va.noise_inversion.diagnostics.load_adapter", return_value=DemoAdapter()
+    ):
+        result = run_adapter_diagnostics(spec, output)
+    assert result["pairs"] == 16
+    assert result["macro"]["correct"]["mse"] == 0
+    assert (
+        result["macro"]["different_task"]["mse"]
+        > result["macro"]["same_task"]["mse"]
+        > 0
+    )
+    assert len(list(output.glob("cases/*/predictions.pt"))) == 4
+    with (
+        patch.object(
+            DemoAdapter, "forward", side_effect=AssertionError("should resume")
+        ),
+        patch(
+            "wan_va.noise_inversion.diagnostics.load_adapter",
+            return_value=DemoAdapter(),
+        ),
+    ):
+        assert run_adapter_diagnostics(spec, output)["tasks"] == result["tasks"]
+    checkpoint.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="input changed"):
+        run_adapter_diagnostics(spec, output)
+
+
+def test_planner_creates_adapter_then_task_replays(collection, tmp_path):
+    root, checkpoint = collection
+    with patch("experiments.noiseicl.diagnostics.snapshot", return_value="digest"):
+        manifest = plan_diagnostics(
+            tmp_path / "plan", root, checkpoint, contexts_per_task=2
+        )
+    assert [job["kind"] for job in manifest["jobs"]] == [
+        "adapter_diagnostics",
+        "replay",
+        "replay",
+    ]
+    assert all(
+        job["depends_on"] == "adapter_diagnostics" for job in manifest["jobs"][1:]
+    )
+    assert len(manifest["diagnostics"]["preview_ids"]) == 2
+
+
+class FakeReplayServer:
+    def __init__(self, root):
+        self.device = "cpu"
+        self.dtype = torch.float32
+        self.job_config = SimpleNamespace(
+            video_state_fp32=True,
+            frame_chunk_size=2,
+            action_dim=30,
+            num_inference_steps=2,
+            model_path=str(root / "backbone"),
+        )
+        self.streaming_vae = SimpleNamespace(feat_cache=[])
+        self.calls = []
+        self.cache_name = "test"
+        self.transformer = lambda *args, **kwargs: self.cache.append(args)
+
+    def _load_or_encode_icl(self, *args):
+        return torch.zeros(1, 48, 2, 4, 4), None
+
+    def _reset(self, **kwargs):
+        self.use_icl, self.use_text = kwargs["use_icl"], kwargs["use_text"]
+        self.chunk_idx = 0
+        self.cache = []
+        self.latent_height = self.latent_width = 4
+        self.action_per_frame = 16
+
+    def _prepare_icl_stream(self, data, *args):
+        return data
+
+    def _infer_icl(self, request):
+        assert request["video_only"]
+        assert not self.use_icl and not self.use_text
+        assert torch.all(request["action_noise"] == 17)
+        self.calls.append((self.chunk_idx, len(self.cache)))
+        self.last_predicted_latents = request["video_noise"].clone() + 2
+        if self.chunk_idx == 0:
+            self.last_predicted_latents[:, :, :1] = request["initial_latent"]
+        self.cache.append("dirty prediction")
+
+
+@pytest.mark.parametrize("chunk", [0, 1])
+def test_replay_holds_history_noise_fixed_and_gates_on_oracle(
+    tmp_path, monkeypatch, chunk
+):
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
+    server = FakeReplayServer(tmp_path)
+    initial = tmp_path / "initial.pt"
+    torch.save(dict(initial_frame=torch.full((1, 48, 1, 4, 4), 5.0)), initial)
+    history = tmp_path / "history.pt"
+    torch.save(
+        dict(video=torch.zeros(1, 48, 2, 4, 4), actions=torch.zeros(1, 30, 2, 16, 1)),
+        history,
+    )
+    context_path = tmp_path / "context.json"
+    save_json(
+        context_path,
+        dict(
+            demo_latent="demo.pt",
+            initial=str(initial),
+            chunk=chunk,
+            history=[str(history)] if chunk else [],
+        ),
+    )
+    original = torch.zeros(1, 48, 2, 4, 4)
+    mask = torch.ones_like(original)
+    if chunk == 0:
+        mask[:, :, :1] = 0
+    pair = tmp_path / "pair.pt"
+    torch.save(
+        dict(
+            original=original,
+            recovered=original + 3,
+            target=original + 5,
+            mask=mask,
+            action_noise=torch.full((1, 30, 2, 16, 1), 17.0),
+        ),
+        pair,
+    )
+    predictions = tmp_path / "predictions.pt"
+    torch.save(dict(learned=original + 2, wrong_demo=original + 1), predictions)
+    record = dict(
+        pair=str(pair),
+        seed=11,
+        solver_steps=2,
+        dtype="torch.float32",
+        model_path=server.job_config.model_path,
+        reconstruction_error=0.0,
+    )
+    case = dict(
+        id="pair",
+        context=str(context_path),
+        record=record,
+        task="adjust_bottle",
+        chunk=chunk,
+        inputs={
+            str(pair): file_sha256(pair),
+            str(context_path): file_sha256(context_path),
+        },
+    )
+    request = dict(
+        replay_case=case,
+        prediction=str(predictions),
+        prediction_sha256=file_sha256(predictions),
+        output=str(tmp_path / "output"),
+        oracle_atol=1e-4,
+        oracle_rtol=0.02,
+        preview=False,
+    )
+    result = replay_pair(server, request)["replay"]
+    assert result["metrics"]["oracle"]["mse"] == 0
+    assert result["metrics"]["learned"]["mse"] < result["metrics"]["gaussian"]["mse"]
+    assert server.calls == [(chunk, 2 * chunk)] * 4
+    assert replay_pair(server, request)["replay"] == result
+    assert len(server.calls) == 4
+    summary = summarize_replays([result])
+    assert summary["macro"]["learned"]["mse"] == 1
+    record["reconstruction_error"] = 0.5
+    request["output"] = str(tmp_path / "bad_oracle")
+    with pytest.raises(ValueError, match="does not match collection"):
+        replay_pair(server, request)
+
+
+def test_previews_decode_each_camera_and_label_all_methods(tmp_path, monkeypatch):
+    import imageio.v2 as imageio
+    from wan_va.noise_inversion.replay_preview import LABELS, write_preview
+
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.phase_separation",
+        SimpleNamespace(
+            encode_with_phase_separation=lambda server, function, observation, phase: function(
+                observation
+            )
+        ),
+    )
+
+    class VAE(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.zeros(1))
+            self.config = SimpleNamespace(
+                latents_mean=[0.0] * 48, latents_std=[1.0] * 48
+            )
+            self.calls = 0
+
+        def decode(self, latent, **kwargs):
+            self.calls += 1
+            return (latent[:, :3],)
+
+    def write_video(path, frames, **kwargs):
+        assert len(frames) == 2
+        assert frames[0].shape == (38, 10, 3)
+        Path(path).write_bytes(b"video")
+
+    monkeypatch.setattr(imageio, "mimwrite", write_video)
+    server = SimpleNamespace(vae=VAE(), device="cpu", phase_separation=False)
+    videos = {name: torch.zeros(1, 48, 2, 2, 6) for name in LABELS}
+    write_preview(server, videos, tmp_path / "comparison.mp4")
+    assert server.vae.calls == 15
+    assert (tmp_path / "comparison.png").is_file()
+    assert next(server.vae.parameters()).device.type == "cpu"
+
+
+def test_diagnostics_report_combines_adapter_and_replay_tables(collection, tmp_path):
+    from experiments.noiseicl.diagnostics import diagnostic_report
+
+    root, checkpoint = collection
+    with patch("experiments.noiseicl.diagnostics.snapshot", return_value="digest"):
+        manifest = plan_diagnostics(
+            tmp_path / "plan", root, checkpoint, contexts_per_task=1
+        )
+    with patch(
+        "wan_va.noise_inversion.diagnostics.load_adapter", return_value=DemoAdapter()
+    ):
+        run_adapter_diagnostics(
+            manifest["diagnostics"], tmp_path / "plan/jobs/adapter_diagnostics"
+        )
+    summary = diagnostic_report(tmp_path / "plan")
+    assert summary["planned_validation_pairs"] == 16
+    assert summary["planned_replay_pairs"] == 4
+    assert summary["completed_replay_pairs"] == 0
+    assert (tmp_path / "plan/noise_tasks.csv").is_file()
+    assert (tmp_path / "plan/noise_pairs.csv").is_file()
+
+
+def test_real_adapter_checkpoint_uses_shared_history_inputs(collection, tmp_path):
+    from dataclasses import asdict
+    from wan_va.noise_inversion.adapter import AdapterConfig, NoiseAdapter
+
+    root, checkpoint = collection
+    config = AdapterConfig(width=16, layers=1, heads=2)
+    model = NoiseAdapter(config)
+    torch.save(dict(config=asdict(config), model=model.state_dict()), checkpoint)
+    cases, inputs = prepare_cases(root, checkpoint, repeats=1)
+    spec = dict(
+        checkpoint=str(checkpoint),
+        inputs=inputs,
+        cases=cases,
+        repeats=1,
+        replay_ids=replay_sample(cases, contexts_per_task=1),
+    )
+    result = run_adapter_diagnostics(spec, tmp_path / "real_adapter")
+    for row in result["tasks"]:
+        assert row["mse"] == pytest.approx(row["zero_residual_mse"])

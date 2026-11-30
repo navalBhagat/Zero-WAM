@@ -11,6 +11,9 @@ trials/TASK/scene_SLOT_noise_SEED/METHOD/noise/{demo.pt,initial.pt,history,pairs
 pairs/PAIR_ID/{record.json,pairs/chunk_NNNN.pt}       # fixed-history collection
 jobs/train/{adapter.pt,latest.pt,training.jsonl}      # stage 5
 quality/{summary.json,tasks.csv,worst_examples.csv}  # quality command
+jobs/adapter_diagnostics/{results.json,cases/PAIR_ID/} # learned-noise diagnostics
+replay/PAIR_ID/{record.json,videos.pt,comparison.mp4,comparison.png}
+noise_tasks.csv, noise_pairs.csv, replay_tasks.csv  # diagnose campaign
 trials.csv, success.csv, timing.csv, analysis.json, collection.json, success.png
 ```
 

@@ -90,6 +90,13 @@ def combined_rows(campaigns, output):
 
 def report(directory, plots=False, campaigns=None):
     directory = Path(directory)
+    if (
+        not campaigns
+        and read_json(directory / "manifest.json", {}).get("stage") == "diagnostics"
+    ):
+        from .diagnostics import diagnostic_report
+
+        return diagnostic_report(directory)
     if campaigns:
         manifest, rows, timings = combined_rows(campaigns, directory)
     else:

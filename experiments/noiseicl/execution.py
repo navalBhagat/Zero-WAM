@@ -1,4 +1,5 @@
 """Run a job against a live server, with durable outcomes and explicit retries."""
+
 import fcntl
 import hashlib
 import json
@@ -21,12 +22,25 @@ def archive(directory):
 
 def evaluate(campaign, manifest, job):
     settings = manifest["settings"]
-    trial = campaign / "trials" / job["task"] / f"scene_{job['scene']}_noise_{settings['sampling_seed']}"
+    trial = (
+        campaign
+        / "trials"
+        / job["task"]
+        / f"scene_{job['scene']}_noise_{settings['sampling_seed']}"
+    )
     trial.mkdir(parents=True, exist_ok=True)
     outcomes = {}
     with (trial / ".lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        seeds = job.get("reserved_scenes", list(range(settings["scene_start"], settings["scene_start"] + settings["scene_count"])))
+        seeds = job.get(
+            "reserved_scenes",
+            list(
+                range(
+                    settings["scene_start"],
+                    settings["scene_start"] + settings["scene_count"],
+                )
+            ),
+        )
         accepted = None
         instruction = None
         for method in job["methods"]:
@@ -36,13 +50,25 @@ def evaluate(campaign, manifest, job):
             except (OSError, ValueError, KeyError):
                 archive(directory)
                 directory.mkdir(parents=True)
-                env = dict(os.environ, NOISE_METHOD="learned" if method == "learned_shuffled" else method, NOISE_OUTPUT=str(directory / "noise"),
-                    TEST_NUM="1", EPISODE_OFFSET="0", START_SEED=str(job["scene"]), SEED="0",
-                    SAMPLING_SEED=str(settings["sampling_seed"]), ICL_SEED="0",
-                    USE_ICL="1", USE_TEXT="1" if method == "icl" else "0", TEXT_GUIDANCE_SCALE="1", ICL_GUIDANCE_SCALE="5",
+                env = dict(
+                    os.environ,
+                    NOISE_METHOD="learned" if method == "learned_shuffled" else method,
+                    NOISE_OUTPUT=str(directory / "noise"),
+                    TEST_NUM="1",
+                    EPISODE_OFFSET="0",
+                    START_SEED=str(job["scene"]),
+                    SEED="0",
+                    SAMPLING_SEED=str(settings["sampling_seed"]),
+                    ICL_SEED="0",
+                    USE_ICL="1",
+                    USE_TEXT="1" if method == "icl" else "0",
+                    TEXT_GUIDANCE_SCALE="1",
+                    ICL_GUIDANCE_SCALE="5",
                     NOISE_INVERSION_SCENE_REGISTRY=str(trial.parent / "scenes.json"),
-                    NOISE_INVERSION_RESERVED_SCENES=",".join(map(str, seeds)), NOISE_INVERSION_MAX_SCENE_ATTEMPTS="20",
-                    NOISE_INVERSION_STEP_TIMEOUT="90")
+                    NOISE_INVERSION_RESERVED_SCENES=",".join(map(str, seeds)),
+                    NOISE_INVERSION_MAX_SCENE_ATTEMPTS="20",
+                    NOISE_INVERSION_STEP_TIMEOUT="90",
+                )
                 if instruction is not None:
                     env["NOISE_INSTRUCTION"] = instruction
                 if job.get("demo_latent"):
@@ -57,44 +83,92 @@ def evaluate(campaign, manifest, job):
                     env["NOISE_ADAPTER"] = str(campaign / "jobs/train/adapter.pt")
                 try:
                     with (directory / "client.log").open("w") as log:
-                        subprocess.run(["bash", str(ROOT / "evaluation/robotwin/launch_client.sh"),
-                                        str(directory), job["task"]], cwd=ROOT, env=env, stdout=log,
-                                       stderr=subprocess.STDOUT, check=True, timeout=3600)
+                        subprocess.run(
+                            [
+                                "bash",
+                                str(ROOT / "evaluation/robotwin/launch_client.sh"),
+                                str(directory),
+                                job["task"],
+                            ],
+                            cwd=ROOT,
+                            env=env,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            check=True,
+                            timeout=3600,
+                        )
                     episode = read_episode(directory)
                 except Exception as error:
                     outcomes[method] = dict(status="incomplete", error=str(error))
                     break
             if accepted is None:
-                accepted, instruction = episode["simulator_seed"], episode["task_instruction"]
-            if (episode["simulator_seed"], episode["task_instruction"]) != (accepted, instruction):
-                raise ValueError("Comparison methods do not share the same scene/instruction")
+                accepted, instruction = (
+                    episode["simulator_seed"],
+                    episode["task_instruction"],
+                )
+            if (episode["simulator_seed"], episode["task_instruction"]) != (
+                accepted,
+                instruction,
+            ):
+                raise ValueError(
+                    "Comparison methods do not share the same scene/instruction"
+                )
             metadata = episode["server"]
             expected_method = "learned" if method == "learned_shuffled" else method
-            if (metadata.get("noise_method") != expected_method or
-                    metadata["use_text"] != (method == "icl") or
-                    metadata.get("cached_caption_used", False) != (method == "icl") or
-                    metadata.get("model_text") != "" or metadata.get("target_text_source") != "empty"):
+            if (
+                metadata.get("noise_method") != expected_method
+                or metadata["use_text"] != (method == "icl")
+                or metadata.get("cached_caption_used", False) != (method == "icl")
+                or metadata.get("model_text") != ""
+                or metadata.get("target_text_source") != "empty"
+            ):
                 raise ValueError("Unexpected method/caption/instruction conditioning")
             if method != "icl" and metadata["use_icl"]:
                 raise ValueError("Student received ICL context")
-            records = [json.loads(line) for line in (directory / "noise/chunks.jsonl").read_text().splitlines()]
-            errors = [row["reconstruction_error"] for row in records if row["reconstruction_error"] is not None]
+            records = [
+                json.loads(line)
+                for line in (directory / "noise/chunks.jsonl").read_text().splitlines()
+            ]
+            errors = [
+                row["reconstruction_error"]
+                for row in records
+                if row["reconstruction_error"] is not None
+            ]
             if len(records) != episode["rollout_chunks"]:
                 raise ValueError("Chunk diagnostics do not cover the completed rollout")
-            outcomes[method] = dict(status="completed", success=episode["success"],
-                chunks=len(records), actions=episode.get("simulator_action_count"),
+            outcomes[method] = dict(
+                status="completed",
+                success=episode["success"],
+                chunks=len(records),
+                actions=episode.get("simulator_action_count"),
                 mean_reconstruction_error=sum(errors) / len(errors) if errors else None,
-                max_reconstruction_error=max(errors) if errors else None, fallback=False)
-            save_json(trial / "summary.json", dict(task=job["task"], scene=accepted, methods=outcomes))
-        complete = all(outcomes.get(method, {}).get("status") == "completed" for method in job["methods"])
-        summary = dict(status="completed" if complete else "incomplete", task=job["task"], scene=accepted, methods=outcomes)
+                max_reconstruction_error=max(errors) if errors else None,
+                fallback=False,
+            )
+            save_json(
+                trial / "summary.json",
+                dict(task=job["task"], scene=accepted, methods=outcomes),
+            )
+        complete = all(
+            outcomes.get(method, {}).get("status") == "completed"
+            for method in job["methods"]
+        )
+        summary = dict(
+            status="completed" if complete else "incomplete",
+            task=job["task"],
+            scene=accepted,
+            methods=outcomes,
+        )
         save_json(trial / "summary.json", summary)
         return summary
 
 
 def collect(campaign, job, client, source_digest):
     from evaluation.robotwin.watchdog import guarded_call
-    os.environ["NOISE_INVERSION_STEP_TIMEOUT"] = os.environ.get("NOISE_RPC_TIMEOUT", "900")
+
+    os.environ["NOISE_INVERSION_STEP_TIMEOUT"] = os.environ.get(
+        "NOISE_RPC_TIMEOUT", "900"
+    )
     outcomes = []
     for pair in job["pairs"]:
         directory = campaign / "pairs" / pair["id"]
@@ -105,23 +179,90 @@ def collect(campaign, job, client, source_digest):
         archive(directory)
         directory.mkdir(parents=True)
         try:
-            if hashlib.sha256(Path(pair["context"]).read_bytes()).hexdigest() != pair["context_sha256"]:
+            if (
+                hashlib.sha256(Path(pair["context"]).read_bytes()).hexdigest()
+                != pair["context_sha256"]
+            ):
                 raise ValueError("Recorded context changed after planning")
-            result = guarded_call(f"collect {pair['id']}", client.infer,
-                dict(collect_context=pair["context"], output=str(directory), seed=pair["seed"]))["pair"]
-            row = dict(pair, **{key: value for key, value in result.items() if key not in pair}, status="completed", source_digest=source_digest)
+            result = guarded_call(
+                f"collect {pair['id']}",
+                client.infer,
+                dict(
+                    collect_context=pair["context"],
+                    output=str(directory),
+                    seed=pair["seed"],
+                ),
+            )["pair"]
+            row = dict(
+                pair,
+                **{key: value for key, value in result.items() if key not in pair},
+                status="completed",
+                source_digest=source_digest,
+            )
         except Exception as error:
             row = dict(pair, status="incomplete", error=str(error))
         save_json(record_path, row)
         outcomes.append(row)
         if row["status"] != "completed":
             break
-    return dict(status="completed" if all(row["status"] == "completed" for row in outcomes) else "incomplete",
-                pairs=outcomes)
+    return dict(
+        status=(
+            "completed"
+            if all(row["status"] == "completed" for row in outcomes)
+            else "incomplete"
+        ),
+        pairs=outcomes,
+    )
+
+
+def run_replay_job(campaign, spec, job, client):
+    from wan_va.noise_inversion.diagnostics import prediction_record, verify_inputs
+    from evaluation.robotwin.watchdog import guarded_call
+
+    verify_inputs(
+        {
+            path: spec["inputs"][path]
+            for path in (
+                spec["checkpoint"],
+                str(Path(spec["dataset"]) / "manifest.json"),
+            )
+        }
+    )
+    os.environ["NOISE_INVERSION_STEP_TIMEOUT"] = os.environ.get(
+        "NOISE_RPC_TIMEOUT", "900"
+    )
+    chosen = {case["id"]: case for case in spec["cases"]}
+    outcomes = []
+    for pair_id in job["cases"]:
+        case = chosen[pair_id]
+        prediction = prediction_record(
+            campaign / "jobs/adapter_diagnostics",
+            case,
+            spec["inputs"][spec["checkpoint"]],
+        )
+        request = dict(
+            replay_case=case,
+            prediction=prediction["prediction"],
+            prediction_sha256=prediction["prediction_sha256"],
+            output=str(campaign / "replay" / pair_id),
+            preview=pair_id in spec["preview_ids"],
+            oracle_atol=spec["oracle_atol"],
+            oracle_rtol=spec["oracle_rtol"],
+        )
+        result = guarded_call(f"replay {pair_id}", client.infer, request)["replay"]
+        outcomes.append(result)
+        print(
+            f"{job['task']} replay: {len(outcomes)}/{len(job['cases'])} pairs",
+            flush=True,
+        )
+    return dict(
+        status="completed", task=job["task"], pairs=len(outcomes), results=outcomes
+    )
 
 
 def execute(campaign, name):
     from experiments.runtime.provenance import fingerprint
+
     campaign = Path(campaign).resolve()
     manifest = read_json(campaign / "manifest.json")
     if manifest["source_digest"] != fingerprint()[0]:
@@ -133,10 +274,33 @@ def execute(campaign, name):
         summary = evaluate(campaign, manifest, job)
     elif job["kind"] == "collect":
         from evaluation.robotwin.websocket_client_policy import WebsocketClientPolicy
-        summary = collect(campaign, job, WebsocketClientPolicy(host="127.0.0.1", port=int(os.environ["PORT"])), manifest["source_digest"])
-    else:
+
+        summary = collect(
+            campaign,
+            job,
+            WebsocketClientPolicy(host="127.0.0.1", port=int(os.environ["PORT"])),
+            manifest["source_digest"],
+        )
+    elif job["kind"] == "adapter_diagnostics":
+        from wan_va.noise_inversion.diagnostics import run_adapter_diagnostics
+
+        result = run_adapter_diagnostics(manifest["diagnostics"], output)
+        summary = {key: value for key, value in result.items() if key != "rows"}
+    elif job["kind"] == "replay":
+        from evaluation.robotwin.websocket_client_policy import WebsocketClientPolicy
+
+        summary = run_replay_job(
+            campaign,
+            manifest["diagnostics"],
+            job,
+            WebsocketClientPolicy(host="127.0.0.1", port=int(os.environ["PORT"])),
+        )
+    elif job["kind"] == "train":
         from wan_va.noise_inversion.training import train
+
         summary = train(Path(job["dataset"]), output, manifest["settings"])
+    else:
+        raise ValueError(f"Unknown job kind: {job['kind']}")
     summary["seconds"] = time.perf_counter() - started
     save_json(output / "summary.json", summary)
     if summary["status"] != "completed":

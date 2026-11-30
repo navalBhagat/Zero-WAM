@@ -1,8 +1,19 @@
 """Atomic JSON records shared by dataset preparation and experiment runners."""
+
 import json
+import hashlib
 import os
 from pathlib import Path
 from uuid import uuid4
+
+
+def file_sha256(path):
+    """Hash checkpoints and tensor files without reading them all into memory."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def save_json(path, value):
@@ -20,8 +31,6 @@ def save_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
-
 def read_json(path, default=None):
     path = Path(path)
     return json.loads(path.read_text()) if path.is_file() else default
-

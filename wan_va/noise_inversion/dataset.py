@@ -66,6 +66,35 @@ def load_examples(dataset: str | Path) -> list[tuple[dict, dict]]:
     return rows
 
 
+def load_example(record, context, device, demo_path=None):
+    """Load model inputs, optionally replacing only the human demonstration."""
+    import torch
+    from .latents import reshape_latent
+
+    tensors = torch.load(record["pair"], map_location="cpu", weights_only=True)
+    demo_record = torch.load(
+        demo_path or context["demo_latent"], map_location="cpu", weights_only=True
+    )
+    demo = reshape_latent(demo_record["latent"], demo_record)
+    history = [
+        torch.load(path, map_location="cpu", weights_only=True)
+        for path in context["history"]
+    ]
+    if history:
+        robot = torch.cat([item["video"] for item in history], dim=2)
+        actions = torch.cat([item["actions"] for item in history], dim=2)
+    else:
+        robot = torch.load(context["initial"], map_location="cpu", weights_only=True)[
+            "initial_frame"
+        ]
+        actions = torch.zeros(1, 30, 1, 16, 1)
+    values = [tensors[key] for key in ("original", "recovered", "mask")]
+    values += [demo, robot, actions]
+    if not all(torch.isfinite(value).all() for value in values):
+        raise ValueError(f"Nonfinite training example: {record['pair']}")
+    return [value.to(device=device, dtype=torch.float32) for value in values]
+
+
 def read_lines(path):
     return [
         json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()

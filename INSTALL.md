@@ -311,6 +311,12 @@ or the trained adapter improves task success.
 
 ## Reproducibility and troubleshooting
 
+After training the residual adapter, use the validation-only
+[learned predictor diagnostics](experiments/docs/learned_diagnostics.md) to check
+per-task accuracy, demo swaps, and frozen-model replay. The `diagnose` command
+plans the existing DAS6 launcher jobs; no live simulator or new data collection
+is needed for those checks.
+
 - Installer records are in `$ROBOTWIN_ROOT/.zero-wam-setup/`; keep source checkouts
   because CuRobo is editable. Retain checkpoint/data manifests with results.
 - Modified sources have `.zerowam-upstream` backups. Evaluation patches change
