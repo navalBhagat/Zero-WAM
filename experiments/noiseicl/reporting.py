@@ -163,7 +163,16 @@ def report(directory, plots=False, campaigns=None):
             - int(controls[(r.get("campaign"), str(r["scene"]))]["success"])
             for r in group
         ]
+        chunk_times = [
+            r["mean_chunk_seconds"]
+            for r in group
+            if r.get("mean_chunk_seconds") is not None
+        ]
         table.update(
+            fallback_episodes=sum(bool(r.get("fallback")) for r in group),
+            mean_episode_chunk_seconds=(
+                sum(chunk_times) / len(chunk_times) if chunk_times else None
+            ),
             control_failures=len(failures),
             rescues=sum(r["success"] for r in failures),
             control_successes=len(successes),

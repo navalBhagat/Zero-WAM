@@ -272,3 +272,11 @@ metrics, replay compatibility gate, preview layout, and resumable outputs.
 Use `noiseicl.py diagnose` to plan; the existing `submit` and `report` commands
 handle the resulting campaign. These checks do not require verified simulator
 seeds or start a live simulator.
+
+### Live learned-policy pilot
+
+After the recorded-history diagnostics, use `noiseicl.py rollouts` to compare the
+fixed checkpoint at quarter strength against ICL, Gaussian, and oracle inversion
+on matched live scenes. No retraining is scheduled. See
+[learned_rollouts.md](docs/learned_rollouts.md) for planning, pilot submission,
+reporting and copying results.

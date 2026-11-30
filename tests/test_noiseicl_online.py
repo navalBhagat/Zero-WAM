@@ -1,4 +1,5 @@
 """CPU checks for matched histories and streaming encoder state isolation."""
+
 import json
 import sys
 from types import SimpleNamespace
@@ -20,11 +21,19 @@ class Server:
     def __init__(self):
         self.device = "cpu"
         self.dtype = torch.float32
-        self.job_config = SimpleNamespace(video_state_fp32=True, frame_chunk_size=2,
-            action_dim=30, num_inference_steps=2, model_path="fake")
+        self.job_config = SimpleNamespace(
+            video_state_fp32=True,
+            frame_chunk_size=2,
+            action_dim=30,
+            num_inference_steps=2,
+            model_path="fake",
+        )
         self.streaming_vae = SimpleNamespace(feat_cache=[])
-        self.scheduler = SimpleNamespace(sigmas=torch.tensor([1., .5]), num_train_timesteps=1000,
-                                         set_timesteps=lambda _: None)
+        self.scheduler = SimpleNamespace(
+            sigmas=torch.tensor([1.0, 0.5]),
+            num_train_timesteps=1000,
+            set_timesteps=lambda _: None,
+        )
         self.transformer = Transformer()
         self.cache_name = "test"
         self.calls = []
@@ -35,7 +44,9 @@ class Server:
     def _reset(self, **kwargs):
         self.use_icl = kwargs["use_icl"]
         assert kwargs["use_text"] == kwargs["use_icl"]
-        assert kwargs["icl_text_source"] == ("cached" if kwargs["use_icl"] else "target")
+        assert kwargs["icl_text_source"] == (
+            "cached" if kwargs["use_icl"] else "target"
+        )
         assert kwargs["target_text_source"] == "empty"
         self.chunk_idx = 0
         self.init_latent = None
@@ -66,11 +77,24 @@ class Server:
         self.streaming_vae.feat_cache.append("actual")
 
 
-def test_online_reversal_uses_same_actual_history_without_demo_leakage(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "wan_va.modules.icl_model", SimpleNamespace(OBSERVATION_CACHE_TYPE=0))
+def test_online_reversal_uses_same_actual_history_without_demo_leakage(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
     server = Server()
-    session = OnlineSession(server, dict(prompt="", icl_video_path="", icl_latent_path="demo",
-        noise_session=dict(method="oracle", directory=str(tmp_path), seed=1234)))
+    session = OnlineSession(
+        server,
+        dict(
+            prompt="",
+            icl_video_path="",
+            icl_latent_path="demo",
+            noise_session=dict(method="oracle", directory=str(tmp_path), seed=1234),
+        ),
+    )
     session.initial_frame = torch.zeros(1, 48, 1, 4, 4)
     session.encoder_cache = ["initial"]
     session.sample({})
@@ -78,9 +102,15 @@ def test_online_reversal_uses_same_actual_history_without_demo_leakage(tmp_path,
     session.sample({})
     assert server.calls == [(True, 0, 0), (False, 0, 0), (True, 1, 2), (False, 1, 2)]
     assert session.encoder_cache == ["initial", "actual"]
-    rows = [json.loads(line) for line in (tmp_path / "chunks.jsonl").read_text().splitlines()]
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "chunks.jsonl").read_text().splitlines()
+    ]
     assert all(row["reconstruction_error"] < 1e-6 for row in rows)
-    assert all(row["teacher_uses_text"] and row["teacher_caption_source"] == "cached" for row in rows)
+    assert all(
+        row["teacher_uses_text"] and row["teacher_caption_source"] == "cached"
+        for row in rows
+    )
     assert all(not row["student_uses_text"] for row in rows)
     first = torch.load(tmp_path / "pairs/chunk_0000.pt", weights_only=True)
     assert first["mask"][:, :, :1].sum() == 0
@@ -88,9 +118,20 @@ def test_online_reversal_uses_same_actual_history_without_demo_leakage(tmp_path,
 
 
 def test_episode_noise_matches_original_draw_order(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "wan_va.modules.icl_model", SimpleNamespace(OBSERVATION_CACHE_TYPE=0))
-    session = OnlineSession(Server(), dict(prompt="", icl_video_path="", icl_latent_path="demo",
-        noise_session=dict(method="control", directory=str(tmp_path), seed=1234)))
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
+    session = OnlineSession(
+        Server(),
+        dict(
+            prompt="",
+            icl_video_path="",
+            icl_latent_path="demo",
+            noise_session=dict(method="control", directory=str(tmp_path), seed=1234),
+        ),
+    )
     expected = torch.Generator(device="cpu").manual_seed(1234)
     for _ in range(3):
         video = torch.randn(1, 48, 2, 4, 4, generator=expected)
@@ -108,40 +149,135 @@ def test_demo_cache_key_includes_video_path_when_latent_path_is_empty():
     import ast
     import os
     from pathlib import Path
-    source = (Path(__file__).resolve().parents[1] / "wan_va/wan_va_server.py").read_text()
-    server = next(node for node in ast.parse(source).body if isinstance(node, ast.ClassDef) and node.name == "VA_Server")
-    method = next(node for node in server.body if isinstance(node, ast.FunctionDef) and node.name == "_load_or_encode_icl")
+
+    source = (
+        Path(__file__).resolve().parents[1] / "wan_va/wan_va_server.py"
+    ).read_text()
+    server = next(
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.ClassDef) and node.name == "VA_Server"
+    )
+    method = next(
+        node
+        for node in server.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_load_or_encode_icl"
+    )
     scope = dict(os=os, torch=torch)
-    exec(compile(ast.Module(body=[method], type_ignores=[]), "<demo-cache>", "exec"), scope)
+    exec(
+        compile(ast.Module(body=[method], type_ignores=[]), "<demo-cache>", "exec"),
+        scope,
+    )
     latent = torch.zeros(1)
     caption = torch.ones(1)
     mock = SimpleNamespace(online_demo=("", "/missing/a.mp4", latent, caption))
     assert scope["_load_or_encode_icl"](mock, "/missing/a.mp4", "") == (latent, caption)
     import pytest
+
     with pytest.raises(FileNotFoundError):
         scope["_load_or_encode_icl"](mock, "/missing/b.mp4", "")
 
 
 def test_teacher_fails_explicitly_if_cached_caption_is_missing(tmp_path):
     import pytest
+
     server = Server()
     server._load_or_encode_icl = lambda *args: (torch.zeros(1, 48, 2, 4, 4), None)
     with pytest.raises(ValueError, match="requires cached text_emb"):
-        OnlineSession(server, dict(prompt="", icl_video_path="", icl_latent_path="demo",
-            noise_session=dict(method="oracle", directory=str(tmp_path), seed=1234)))
+        OnlineSession(
+            server,
+            dict(
+                prompt="",
+                icl_video_path="",
+                icl_latent_path="demo",
+                noise_session=dict(method="oracle", directory=str(tmp_path), seed=1234),
+            ),
+        )
 
 
 def test_baselines_reuse_observed_history_cache(tmp_path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "wan_va.modules.icl_model", SimpleNamespace(OBSERVATION_CACHE_TYPE=0))
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
     for method in ("icl", "control"):
         server = Server()
-        session = OnlineSession(server, dict(prompt="", icl_video_path="", icl_latent_path="demo",
-            noise_session=dict(method=method, directory=str(tmp_path / method), seed=1234)))
+        session = OnlineSession(
+            server,
+            dict(
+                prompt="",
+                icl_video_path="",
+                icl_latent_path="demo",
+                noise_session=dict(
+                    method=method, directory=str(tmp_path / method), seed=1234
+                ),
+            ),
+        )
         session.initial_frame = torch.zeros(1, 48, 1, 4, 4)
+
         def unexpected_reset(**kwargs):
             raise AssertionError("Baseline reset its already updated context")
+
         server._reset = unexpected_reset
         session.sample({})
         session.observe(dict(video=torch.ones(1, 48, 2, 4, 4)))
         session.sample({})
         assert [call[1] for call in server.calls] == [0, 1]
+
+
+def test_learned_rollout_scales_each_fresh_correction_without_teacher_or_action_changes(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
+    calls = []
+
+    def adapter(noise, demo, history, actions, chunk):
+        calls.append((noise.clone(), history.clone(), chunk))
+        return noise + 4
+
+    monkeypatch.setattr(
+        "wan_va.noise_inversion.adapter.load_adapter", lambda *args: adapter
+    )
+    server = Server()
+    session = OnlineSession(
+        server,
+        dict(
+            prompt="",
+            icl_video_path="",
+            icl_latent_path="demo",
+            noise_session=dict(
+                method="learned",
+                adapter="checkpoint",
+                correction_scale=0.25,
+                directory=str(tmp_path),
+                seed=1234,
+            ),
+        ),
+    )
+    session.initial_frame = torch.zeros(1, 48, 1, 4, 4)
+    session.sample({})
+    assert torch.allclose(
+        server.last_predicted_latents[:, :, 1:], calls[0][0][:, :, 1:], atol=1e-6
+    )
+    original_action = torch.load(
+        tmp_path / "original_noise/chunk_0000.pt", weights_only=True
+    )["action"]
+    assert torch.equal(server.last_predicted_actions, original_action)
+    session.observe(dict(video=torch.ones(1, 48, 2, 4, 4)))
+    session.sample({})
+    assert [row[2] for row in calls] == [0, 1]
+    assert not torch.equal(calls[0][0], calls[1][0])
+    assert torch.equal(calls[1][1], torch.ones(1, 48, 2, 4, 4))
+    assert all(not call[0] for call in server.calls)
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "chunks.jsonl").read_text().splitlines()
+    ]
+    assert all(
+        row["correction_scale"] == 0.25 and not row["teacher_uses_text"] for row in rows
+    )

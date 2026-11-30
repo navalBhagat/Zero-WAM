@@ -111,6 +111,18 @@ def main():
     sweep.add_argument("--directory", type=Path, required=True)
     sweep.add_argument("--scales", type=float, nargs="+", default=[0.0, 0.25, 0.5, 1.0])
     sweep.add_argument("--hours", type=float, default=3)
+    rollout = commands.add_parser(
+        "rollouts", help="Plan matched live seen-task evaluation; no retraining"
+    )
+    rollout.add_argument("--dataset", type=Path, required=True)
+    rollout.add_argument("--checkpoint", type=Path, required=True)
+    rollout.add_argument("--directory", type=Path, required=True)
+    rollout.add_argument("--cluster", choices=("das6", "snellius"), default="das6")
+    rollout.add_argument("--scenes", type=int, default=5)
+    rollout.add_argument("--scene-start", type=int, default=200000)
+    rollout.add_argument("--seed", type=int, default=1234)
+    rollout.add_argument("--scale", type=float, default=0.25)
+    rollout.add_argument("--hours", type=float, default=3)
     i = commands.add_parser("index")
     i.add_argument("--trajectories", type=Path, required=True)
     i.add_argument("--output", type=Path, required=True)
@@ -173,6 +185,23 @@ def main():
         elif args.command == "report":
             print(
                 json.dumps(report(args.directory, args.plots, args.campaigns), indent=2)
+            )
+        elif args.command == "rollouts":
+            from .rollouts import plan_rollouts
+
+            manifest = plan_rollouts(
+                args.directory,
+                args.dataset,
+                args.checkpoint,
+                args.cluster,
+                args.scenes,
+                args.scene_start,
+                args.seed,
+                args.scale,
+                args.hours,
+            )
+            print(
+                f"Planned {len(manifest['jobs'])} matched rollout jobs, four methods each. No submission."
             )
         elif args.command == "inspect-replay":
             from .inspection import write_inspection

@@ -532,3 +532,31 @@ def test_strength_controls_are_exact_and_summary_keeps_all_scales():
     summary = summarize_strength([record], [0, 0.25, 0.5, 1])
     assert summary["macro_mse"]["0.25"] == 2
     assert len(summary["pairs"]) == 4
+
+
+def test_live_pilot_freezes_checkpoint_validation_demos_and_four_methods(
+    collection, tmp_path
+):
+    from wan_va.noise_inversion.dataset import load_examples
+    from experiments.noiseicl.rollouts import plan_rollouts
+    from wan_va.noise_inversion.diagnostics import verify_inputs
+
+    dataset, checkpoint = collection
+    with patch("experiments.noiseicl.rollouts.snapshot", return_value="source"):
+        result = plan_rollouts(tmp_path / "rollouts", dataset, checkpoint, scenes=2)
+    assert len(result["jobs"]) == 4
+    assert result["adapter"] == str(checkpoint.resolve())
+    assert result["correction_scale"] == 0.25
+    verify_inputs(result["inputs"])
+    val_demos = {
+        context["demo_latent"]
+        for _, context in load_examples(dataset)
+        if context["split"] == "val"
+    }
+    for job in result["jobs"]:
+        assert job["demo_latent"] in val_demos
+        assert job["methods"] == ["icl", "control", "oracle", "learned"]
+        assert job["depends_on"] is None
+    checkpoint.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        verify_inputs(result["inputs"])

@@ -21,6 +21,9 @@ def archive(directory):
 
 
 def evaluate(campaign, manifest, job):
+    from wan_va.noise_inversion.diagnostics import verify_inputs
+
+    verify_inputs(manifest.get("inputs", {}))
     settings = manifest["settings"]
     trial = (
         campaign
@@ -60,6 +63,7 @@ def evaluate(campaign, manifest, job):
                     SEED="0",
                     SAMPLING_SEED=str(settings["sampling_seed"]),
                     ICL_SEED="0",
+                    NOISE_CORRECTION_SCALE=str(manifest.get("correction_scale", 1.0)),
                     USE_ICL="1",
                     USE_TEXT="1" if method == "icl" else "0",
                     TEXT_GUIDANCE_SCALE="1",
@@ -80,7 +84,9 @@ def evaluate(campaign, manifest, job):
                 else:
                     env.pop("NOISE_SHUFFLE_DEMO", None)
                 if method in ("learned", "learned_shuffled"):
-                    env["NOISE_ADAPTER"] = str(campaign / "jobs/train/adapter.pt")
+                    env["NOISE_ADAPTER"] = str(
+                        manifest.get("adapter", campaign / "jobs/train/adapter.pt")
+                    )
                 try:
                     with (directory / "client.log").open("w") as log:
                         subprocess.run(
@@ -129,6 +135,12 @@ def evaluate(campaign, manifest, job):
                 json.loads(line)
                 for line in (directory / "noise/chunks.jsonl").read_text().splitlines()
             ]
+            if method.startswith("learned") and any(
+                row.get("correction_scale", 1.0)
+                != manifest.get("correction_scale", 1.0)
+                for row in records
+            ):
+                raise ValueError("Rollout correction scale differs from campaign")
             errors = [
                 row["reconstruction_error"]
                 for row in records
@@ -143,7 +155,17 @@ def evaluate(campaign, manifest, job):
                 actions=episode.get("simulator_action_count"),
                 mean_reconstruction_error=sum(errors) / len(errors) if errors else None,
                 max_reconstruction_error=max(errors) if errors else None,
-                fallback=False,
+                fallback=any(row.get("fallback", False) for row in records),
+                mean_chunk_seconds=(
+                    sum(row["seconds"] for row in records) / len(records)
+                    if records and all("seconds" in row for row in records)
+                    else None
+                ),
+                correction_scale=(
+                    manifest.get("correction_scale", 1.0)
+                    if method.startswith("learned")
+                    else None
+                ),
             )
             save_json(
                 trial / "summary.json",
