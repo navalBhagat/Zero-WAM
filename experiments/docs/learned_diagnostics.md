@@ -150,3 +150,103 @@ replay. The trainer and adapter diagnostics share one example loader.
 The cached adapter predictions and future tensors support inspection/resumption.
 No robot-success claim should be inferred from these recorded-history checks;
 closed-loop RoboTwin evaluation is a later experiment requiring scene setup.
+
+## Inspect completed replay failures
+
+After syncing the updated code, run this where the original campaign and its
+input files still exist (CPU only):
+
+```bash
+cd "$ZERO_WAM_ROOT"
+python experiments/scripts/noiseicl.py inspect-replay \
+  --directory experiments/stages/06_diagnostics --bundle
+```
+
+`inspection/contexts.csv` averages the two seeds for each history. `stages.csv`
+compares initial and later histories within each task. `pairs.csv` adds correction
+size relative to the oracle and their directional agreement (cosine). The worst
+contexts are ranked by excess video MSE over Gaussian; all cases remain included.
+These checks distinguish widespread harm from a few large failures and help test
+whether predicted corrections are too large or point in the wrong direction.
+They describe correlated cases, rather than independent trials.
+
+`inspection/previews.md` links the existing fixed previews. These examples were
+chosen before scoring and are not necessarily the worst cases. The bundle
+`inspection/replay_review.tar.gz` includes these reports, replay records, and
+existing PNG/MP4 previews. It excludes tensor files and model checkpoints.
+
+### Copy from Snellius to your laptop
+
+Run this in a **local terminal**. Replace both placeholders with your actual
+Snellius login and the absolute repository path there. Remote environment
+variables are deliberately not used in the transfer path.
+
+```bash
+SNELLIUS_LOGIN='YOUR_USERNAME@snellius.surf.nl'
+SNELLIUS_REPO='/absolute/path/to/Zero-WAM'
+LOCAL_REVIEW="$HOME/projects/Zero-WAM/inspection-results/06_diagnostics"
+mkdir -p "$LOCAL_REVIEW"
+rsync -avh --progress \
+  "$SNELLIUS_LOGIN:$SNELLIUS_REPO/experiments/stages/06_diagnostics/inspection/replay_review.tar.gz" \
+  "$LOCAL_REVIEW/"
+tar -xzf "$LOCAL_REVIEW/replay_review.tar.gz" -C "$LOCAL_REVIEW"
+```
+
+Open `inspection/previews.md` inside that local directory to find the previews.
+The portable bundle is sufficient for review; running `inspect-replay` again
+requires the original tensors and paths on the cluster.
+
+## Test smaller corrections on exactly the same cases
+
+This sweep uses the saved adapter predictions and the same 50 validation pairs.
+It does not retrain the adapter. Each GPU job repeats the oracle compatibility
+check and the original Gaussian/learned controls, then tests quarter and half
+strength. Only correction amplitude changes:
+
+```text
+new noise = original noise + strength × predicted correction
+strength: 0 (Gaussian), 0.25, 0.5, 1 (learned)
+```
+
+Plan a fresh campaign on the cluster where the original inputs are accessible:
+
+```bash
+python experiments/scripts/noiseicl.py sweep-strength \
+  --source experiments/stages/06_diagnostics \
+  --directory experiments/stages/07_strength_sweep \
+  --scales 0 0.25 0.5 1 --hours 3
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/07_strength_sweep --limit 1
+```
+
+This creates five GPU jobs, one per task, using the source campaign's cluster.
+No adapter job or new video decoding is needed. Do not edit code after planning.
+Check the pilot with `report`, then submit the remaining jobs within the cluster's
+usage rules:
+
+```bash
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/07_strength_sweep
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/07_strength_sweep --limit 4 --max-concurrent 2
+# Run again after completion:
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/07_strength_sweep
+```
+
+Review `analysis.json`, `strength_tasks.csv`, and `strength_pairs.csv`. Improvement
+at smaller strength would support further investigation of correction amplitude;
+it would not establish why the full prediction fails or demonstrate robot success.
+This is exploratory validation analysis; keep the test set untouched.
+
+Copy the small sweep reports from your local terminal after generating them:
+
+```bash
+LOCAL_SWEEP="$HOME/projects/Zero-WAM/inspection-results/07_strength_sweep"
+mkdir -p "$LOCAL_SWEEP"
+rsync -avh --progress \
+  --include='/analysis.json' --include='/strength_tasks.csv' \
+  --include='/strength_pairs.csv' --exclude='*' \
+  "$SNELLIUS_LOGIN:$SNELLIUS_REPO/experiments/stages/07_strength_sweep/" \
+  "$LOCAL_SWEEP/"
+```

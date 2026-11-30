@@ -307,6 +307,21 @@ def test_replay_holds_history_noise_fixed_and_gates_on_oracle(
     assert len(server.calls) == 4
     summary = summarize_replays([result])
     assert summary["macro"]["learned"]["mse"] == 1
+    sweep_request = dict(
+        request,
+        output=str(tmp_path / "sweep"),
+        scales=[0, 0.25, 0.5, 1],
+        reference_metrics=result["metrics"],
+    )
+    sweep = replay_pair(server, sweep_request)["replay"]
+    assert sweep["metrics"]["scale_0.25"]["mse"] == pytest.approx(6.25)
+    assert sweep["metrics"]["scale_0.5"]["mse"] == pytest.approx(4)
+    sweep_request.update(
+        output=str(tmp_path / "bad_control"),
+        reference_metrics={"gaussian": {"mse": 100}},
+    )
+    with pytest.raises(ValueError, match="Repeated gaussian control"):
+        replay_pair(server, sweep_request)
     record["reconstruction_error"] = 0.5
     request["output"] = str(tmp_path / "bad_oracle")
     with pytest.raises(ValueError, match="does not match collection"):
@@ -395,3 +410,125 @@ def test_real_adapter_checkpoint_uses_shared_history_inputs(collection, tmp_path
     result = run_adapter_diagnostics(spec, tmp_path / "real_adapter")
     for row in result["tasks"]:
         assert row["mse"] == pytest.approx(row["zero_residual_mse"])
+
+
+@pytest.fixture
+def completed_diagnostics(collection, tmp_path):
+    root, checkpoint = collection
+    output = tmp_path / "completed"
+    with patch("experiments.noiseicl.diagnostics.snapshot", return_value="old-source"):
+        manifest = plan_diagnostics(output, root, checkpoint, contexts_per_task=1)
+    with patch(
+        "wan_va.noise_inversion.diagnostics.load_adapter", return_value=DemoAdapter()
+    ):
+        run_adapter_diagnostics(
+            manifest["diagnostics"], output / "jobs/adapter_diagnostics"
+        )
+    selected = set(manifest["diagnostics"]["replay_ids"])
+    for case in manifest["diagnostics"]["cases"]:
+        if case["id"] in selected:
+            metrics = {
+                name: dict(mse=value, relative_error=value / 10)
+                for name, value in dict(
+                    gaussian=1.0, oracle=0.01, learned=2.0, wrong_demo=3.0
+                ).items()
+            }
+            save_json(
+                output / "replay" / case["id"] / "record.json",
+                dict(
+                    status="completed",
+                    id=case["id"],
+                    task=case["task"],
+                    context=case["context"],
+                    chunk=case["chunk"],
+                    seed=case["record"]["seed"],
+                    metrics=metrics,
+                ),
+            )
+    return output
+
+
+def test_replay_inspection_groups_seeds_and_bundles_no_tensors(completed_diagnostics):
+    import tarfile
+    from experiments.noiseicl.inspection import write_inspection
+    from wan_va.noise_inversion.replay_inspection import inspect_replays
+
+    before = file_sha256(completed_diagnostics / "manifest.json")
+    result = inspect_replays(completed_diagnostics)
+    assert len(result["pairs"]) == 4
+    assert len(result["contexts"]) == 2
+    assert all(row["seeds"] == 2 for row in result["contexts"])
+    assert all(
+        row["predicted_to_oracle_norm"] == pytest.approx(1) for row in result["pairs"]
+    )
+    assert all(row["correction_cosine"] == pytest.approx(1) for row in result["pairs"])
+    summary = write_inspection(completed_diagnostics, bundle=True)
+    assert all(row["context_win_fraction"] == 0 for row in summary["tasks"].values())
+    with tarfile.open(summary["bundle"]) as archive:
+        names = archive.getnames()
+    assert any(name.endswith("contexts.csv") for name in names)
+    assert not any(name.endswith((".pt", ".pth")) for name in names)
+    assert file_sha256(completed_diagnostics / "manifest.json") == before
+
+
+def test_strength_plan_reuses_predictions_and_same_cases(
+    completed_diagnostics, tmp_path
+):
+    from experiments.noiseicl.inspection import plan_strength_sweep
+    from experiments.noiseicl.reporting import report
+
+    with patch("experiments.noiseicl.inspection.snapshot", return_value="sweep-source"):
+        result = plan_strength_sweep(tmp_path / "sweep", completed_diagnostics)
+    original = read_json(completed_diagnostics / "manifest.json")
+    assert result["stage"] == "strength_sweep"
+    assert len(result["jobs"]) == 2  # fixture has two tasks
+    assert result["diagnostics"]["replay_ids"] == original["diagnostics"]["replay_ids"]
+    assert result["diagnostics"]["cases"] == original["diagnostics"]["cases"]
+    assert all(job["kind"] == "replay" for job in result["jobs"])
+    assert not result["diagnostics"]["preview_ids"]
+    pending = report(tmp_path / "sweep")
+    assert pending["completed_pairs"] == 0
+    assert len(pending["jobs"]) == 2
+    assert (tmp_path / "sweep/strength_pairs.csv").is_file()
+    with pytest.raises(ValueError, match="Include scales"):
+        plan_strength_sweep(
+            tmp_path / "bad_sweep", completed_diagnostics, scales=[0.25, 0.5]
+        )
+
+
+def test_strength_controls_are_exact_and_summary_keeps_all_scales():
+    from wan_va.noise_inversion.replay import scaled_noises
+    from wan_va.noise_inversion.replay_inspection import summarize_strength
+
+    original = torch.randn(1, 48, 2, 4, 4)
+    learned = torch.randn_like(original)
+    noises = scaled_noises(
+        dict(original=original, recovered=original + 1),
+        dict(learned=learned),
+        [0, 0.25, 0.5, 1],
+    )
+    assert torch.equal(noises["gaussian"], original)
+    assert torch.equal(noises["learned"], learned)
+    assert torch.allclose(noises["scale_0.25"], original + 0.25 * (learned - original))
+    with pytest.raises(ValueError, match="distinct finite"):
+        scaled_noises(
+            dict(original=original, recovered=original),
+            dict(learned=learned),
+            [float("nan")],
+        )
+    record = dict(
+        id="one",
+        task="adjust_bottle",
+        context="context.json",
+        chunk=0,
+        seed=1,
+        metrics={
+            "gaussian": dict(mse=4.0),
+            "learned": dict(mse=8.0),
+            "scale_0.25": dict(mse=2.0),
+            "scale_0.5": dict(mse=3.0),
+        },
+    )
+    summary = summarize_strength([record], [0, 0.25, 0.5, 1])
+    assert summary["macro_mse"]["0.25"] == 2
+    assert len(summary["pairs"]) == 4

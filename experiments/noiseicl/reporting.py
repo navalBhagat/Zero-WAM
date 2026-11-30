@@ -92,6 +92,13 @@ def report(directory, plots=False, campaigns=None):
     directory = Path(directory)
     if (
         not campaigns
+        and read_json(directory / "manifest.json", {}).get("stage") == "strength_sweep"
+    ):
+        from .inspection import strength_report
+
+        return strength_report(directory)
+    if (
+        not campaigns
         and read_json(directory / "manifest.json", {}).get("stage") == "diagnostics"
     ):
         from .diagnostics import diagnostic_report

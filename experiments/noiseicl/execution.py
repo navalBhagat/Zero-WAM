@@ -228,6 +228,7 @@ def run_replay_job(campaign, spec, job, client):
             )
         }
     )
+    verify_inputs(spec.get("reference_inputs", {}))
     os.environ["NOISE_INVERSION_STEP_TIMEOUT"] = os.environ.get(
         "NOISE_RPC_TIMEOUT", "900"
     )
@@ -236,7 +237,9 @@ def run_replay_job(campaign, spec, job, client):
     for pair_id in job["cases"]:
         case = chosen[pair_id]
         prediction = prediction_record(
-            campaign / "jobs/adapter_diagnostics",
+            Path(
+                spec.get("prediction_directory", campaign / "jobs/adapter_diagnostics")
+            ),
             case,
             spec["inputs"][spec["checkpoint"]],
         )
@@ -249,6 +252,11 @@ def run_replay_job(campaign, spec, job, client):
             oracle_atol=spec["oracle_atol"],
             oracle_rtol=spec["oracle_rtol"],
         )
+        if "scales" in spec:
+            request.update(
+                scales=spec["scales"],
+                reference_metrics=spec["reference_metrics"][pair_id],
+            )
         result = guarded_call(f"replay {pair_id}", client.infer, request)["replay"]
         outcomes.append(result)
         print(

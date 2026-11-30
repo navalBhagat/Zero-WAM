@@ -95,6 +95,22 @@ def main():
     diagnostics.add_argument("--repeats", type=int, default=3)
     diagnostics.add_argument("--seed", type=int, default=1234)
     diagnostics.add_argument("--previews-per-task", type=int, default=1)
+    inspection = commands.add_parser(
+        "inspect-replay", help="Review saved replay cases and correction sizes on CPU"
+    )
+    inspection.add_argument("--directory", type=Path, required=True)
+    inspection.add_argument(
+        "--bundle",
+        action="store_true",
+        help="Package reports, records and existing previews; no tensors/checkpoints",
+    )
+    sweep = commands.add_parser(
+        "sweep-strength", help="Plan a fixed-validation-case correction-strength sweep"
+    )
+    sweep.add_argument("--source", type=Path, required=True)
+    sweep.add_argument("--directory", type=Path, required=True)
+    sweep.add_argument("--scales", type=float, nargs="+", default=[0.0, 0.25, 0.5, 1.0])
+    sweep.add_argument("--hours", type=float, default=3)
     i = commands.add_parser("index")
     i.add_argument("--trajectories", type=Path, required=True)
     i.add_argument("--output", type=Path, required=True)
@@ -157,6 +173,19 @@ def main():
         elif args.command == "report":
             print(
                 json.dumps(report(args.directory, args.plots, args.campaigns), indent=2)
+            )
+        elif args.command == "inspect-replay":
+            from .inspection import write_inspection
+
+            print(json.dumps(write_inspection(args.directory, args.bundle), indent=2))
+        elif args.command == "sweep-strength":
+            from .inspection import plan_strength_sweep
+
+            manifest = plan_strength_sweep(
+                args.directory, args.source, args.scales, args.hours
+            )
+            print(
+                f"Planned {len(manifest['jobs'])} strength-sweep jobs on the saved replay cases. No submission."
             )
         elif args.command == "diagnose":
             from .diagnostics import plan_diagnostics

@@ -3,6 +3,7 @@
 from pathlib import Path
 from collections import defaultdict
 import statistics
+import math
 import time
 
 import torch
@@ -15,6 +16,33 @@ from .records import file_sha256, read_json, save_json
 from .solver import relative_error
 
 METHODS = ("oracle", "gaussian", "learned", "wrong_demo")
+
+
+def scaled_noises(tensors, predictions, scales):
+    """Keep the seed fixed and vary only the predicted correction amplitude."""
+    if (
+        not scales
+        or len(set(scales)) != len(scales)
+        or any(not math.isfinite(a) or a < 0 for a in scales)
+    ):
+        raise ValueError(
+            "Correction scales must be distinct finite nonnegative numbers"
+        )
+    original = tensors["original"].float()
+    correction = predictions["learned"].float() - original
+    noises = dict(oracle=tensors["recovered"])
+    for scale in scales:
+        name = (
+            "gaussian"
+            if scale == 0
+            else "learned" if scale == 1 else f"scale_{scale:g}"
+        )
+        noises[name] = (
+            original
+            if scale == 0
+            else predictions["learned"] if scale == 1 else original + scale * correction
+        )
+    return noises
 
 
 def check_sampler(server, record):
@@ -47,6 +75,10 @@ def replay_pair(server, request):
         request["oracle_rtol"],
         request["preview"],
     )
+    if "scales" in request:
+        signature = stable_id(
+            signature, request["scales"], request.get("reference_metrics")
+        )
     saved = read_json(output / "record.json")
     if saved and saved.get("signature") != signature:
         raise ValueError("Replay output belongs to different inputs")
@@ -63,13 +95,19 @@ def replay_pair(server, request):
         raise ValueError(
             "Replay requires saved correct-demo and wrong-demo predictions"
         )
+    if "scales" in request:
+        if request["preview"]:
+            raise ValueError(
+                "Strength sweep measures latents only; use existing diagnostic previews"
+            )
+        noises = scaled_noises(tensors, predictions, request["scales"])
     target = tensors["target"].float()
     session = recorded_session(
         server, context, "control", record["seed"], output / "session"
     )
     metrics, videos = {}, {"teacher": target}
     started = time.perf_counter()
-    for method in METHODS:
+    for method in noises:
         session.build_context(False)
         if server.use_icl or server.use_text:
             raise ValueError("Replay backbone must receive no ICL or text")
@@ -97,6 +135,16 @@ def replay_pair(server, request):
                     f"Oracle replay error {error:.6f} does not match collection {expected:.6f}; "
                     "check backbone weights, sampler, and history before comparing learned noise"
                 )
+    for method, expected in request.get("reference_metrics", {}).items():
+        if method not in ("gaussian", "learned"):
+            continue
+        tolerance = request["oracle_atol"] + request["oracle_rtol"] * abs(
+            expected["mse"]
+        )
+        if abs(metrics[method]["mse"] - expected["mse"]) > tolerance:
+            raise ValueError(
+                f"Repeated {method} control differs from source diagnostics"
+            )
     save_tensors(output / "videos.pt", **videos)
     if request["preview"]:
         from .replay_preview import write_preview
