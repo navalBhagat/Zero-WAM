@@ -96,7 +96,9 @@ def restore_training_state(path, model, optimizer, signature, device):
     if not path.exists():
         return 0, float("inf")
     state = torch.load(path, map_location=device, weights_only=False)
-    if state.get("signature") != signature or state["config"] != asdict(model.config):
+    if state.get("signature") != signature or asdict(
+        AdapterConfig(**state["config"])
+    ) != asdict(model.config):
         raise ValueError(
             "Checkpoint architecture, dataset, or training settings changed; use a new output directory"
         )
@@ -126,6 +128,7 @@ def train(dataset, output, settings):
         seed=seed,
         batch=settings["effective_batch"],
         overfit_pairs=overfit_pairs,
+        patch_embedding_sha256=settings.get("patch_embedding_sha256"),
     )
     signature = hashlib.sha256(
         json.dumps(signature_data, sort_keys=True).encode()
@@ -139,9 +142,21 @@ def train(dataset, output, settings):
         layers=settings["layers"],
         heads=settings["heads"],
         architecture=settings["architecture"],
+        embedding_width=settings.get("embedding_width", 0),
+        ffn_width=settings.get("ffn_width", 0),
     )
     model = NoiseAdapter(config).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+    if config.embedding_width:
+        from .embedding import initialize_embedding
+        from .records import file_sha256
+
+        path = settings["patch_embedding"]
+        if file_sha256(path) != settings.get("patch_embedding_sha256"):
+            raise ValueError("Pretrained embedding changed since planning")
+        initialize_embedding(model, path)
+    optimizer = torch.optim.AdamW(
+        (p for p in model.parameters() if p.requires_grad), lr=1e-4
+    )
     start, best = restore_training_state(
         output / "latest.pt", model, optimizer, signature, device
     )
@@ -186,5 +201,9 @@ def train(dataset, output, settings):
         selected_metrics=evaluate(model, selection_records, device),
         test=test,
         checkpoint=str((output / "adapter.pt").resolve()),
+        parameters=sum(p.numel() for p in model.parameters()),
+        trainable_parameters=sum(
+            p.numel() for p in model.parameters() if p.requires_grad
+        ),
         split_counts={split: len(rows) for split, rows in partitions.items()},
     )

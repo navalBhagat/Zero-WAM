@@ -108,3 +108,28 @@ def test_resume_rejects_changed_batch_or_overfit_subset(dataset, tmp_path):
         train(dataset, output, settings(effective_batch=2))
     with pytest.raises(ValueError, match="larger than the training split"):
         train(dataset, tmp_path / "overfit", settings(overfit_pairs=100))
+
+
+def test_training_initializes_and_preserves_exported_embedding(dataset, tmp_path):
+    from wan_va.noise_inversion.records import file_sha256
+
+    export = tmp_path / "embedding.pt"
+    weight, bias = torch.randn(24, 192), torch.randn(24)
+    torch.save(dict(weight=weight, bias=bias), export)
+    config = settings(
+        embedding_width=24,
+        ffn_width=64,
+        patch_embedding=str(export),
+        patch_embedding_sha256=file_sha256(export),
+    )
+    output = tmp_path / "pretrained"
+    result = train(dataset, output, config)
+    model = load_adapter(output / "adapter.pt", "cpu")
+    assert torch.equal(model.input.weight, weight)
+    assert (
+        result["parameters"] - result["trainable_parameters"]
+        == weight.numel() + bias.numel()
+    )
+    torch.save(dict(weight=weight + 1, bias=bias), export)
+    with pytest.raises(ValueError, match="changed since planning"):
+        train(dataset, output, config)

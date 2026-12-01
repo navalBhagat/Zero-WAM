@@ -24,7 +24,12 @@ def main():
     p.add_argument("--contexts", type=Path)
     p.add_argument("--dataset", type=Path)
     p.add_argument("--pairs-per-job", type=int, default=25)
+    p.add_argument("--seeds-per-point", type=int, default=2)
     p.add_argument("--train-steps", type=int, default=5000)
+    p.add_argument(
+        "--adapter-preset", choices=("baseline", "zerowam200m"), default="baseline"
+    )
+    p.add_argument("--patch-embedding", type=Path)
     p.add_argument("--architecture", choices=("vit", "mlp"), default="vit")
     p.add_argument("--width", type=int, default=512)
     p.add_argument("--layers", type=int, default=8)
@@ -123,6 +128,28 @@ def main():
     rollout.add_argument("--seed", type=int, default=1234)
     rollout.add_argument("--scale", type=float, default=0.25)
     rollout.add_argument("--hours", type=float, default=3)
+    prepare = commands.add_parser(
+        "prepare", help="Prepare a scalable recorded-history collection; no submission"
+    )
+    sources = prepare.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--trajectories", type=Path)
+    sources.add_argument("--humangen-root", type=Path)
+    prepare.add_argument("--histories", type=Path)
+    prepare.add_argument("--tasks", nargs="+", required=True)
+    prepare.add_argument("--demos-per-task", type=int, default=50)
+    prepare.add_argument("--points", type=int, default=10)
+    prepare.add_argument("--seeds-per-point", type=int, default=50)
+    prepare.add_argument("--pairs-per-job", type=int, default=100)
+    prepare.add_argument("--output", type=Path, required=True)
+    prepare.add_argument("--directory", type=Path, required=True)
+    prepare.add_argument("--cluster", choices=("das6", "snellius"), default="das6")
+    prepare.add_argument("--hours", type=float, default=3)
+    prepare.add_argument("--seed", type=int, default=1234)
+    export = commands.add_parser(
+        "export-embedding", help="Export frozen Zero-WAM patch projection on CPU"
+    )
+    export.add_argument("--model", type=Path, required=True)
+    export.add_argument("--output", type=Path, required=True)
     i = commands.add_parser("index")
     i.add_argument("--trajectories", type=Path, required=True)
     i.add_argument("--output", type=Path, required=True)
@@ -135,6 +162,17 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "plan":
+            large = args.adapter_preset == "zerowam200m"
+            if large and (args.stage != 5 or args.architecture != "vit"):
+                raise ValueError("zerowam200m is a stage-5 ViT training preset")
+            if large and not args.patch_embedding:
+                raise ValueError(
+                    "zerowam200m requires --patch-embedding exported from Zero-WAM"
+                )
+            if args.patch_embedding and not large:
+                raise ValueError(
+                    "--patch-embedding requires --adapter-preset zerowam200m"
+                )
             settings = Settings(
                 stage=args.stage,
                 cluster=args.cluster,
@@ -146,12 +184,20 @@ def main():
                 sampling_seed=args.seed,
                 hours=args.hours,
                 pairs_per_job=args.pairs_per_job,
+                seeds_per_point=args.seeds_per_point,
                 train_steps=args.train_steps,
                 effective_batch=args.batch,
                 architecture=args.architecture,
-                width=args.width,
-                layers=args.layers,
-                heads=args.heads,
+                width=1024 if large else args.width,
+                layers=9 if large else args.layers,
+                heads=16 if large else args.heads,
+                embedding_width=3072 if large else 0,
+                ffn_width=4352 if large else 0,
+                patch_embedding=(
+                    str(args.patch_embedding.resolve())
+                    if args.patch_embedding
+                    else None
+                ),
                 overfit_pairs=args.overfit_pairs,
                 training_only=args.training_only,
             )
@@ -186,6 +232,57 @@ def main():
             print(
                 json.dumps(report(args.directory, args.plots, args.campaigns), indent=2)
             )
+        elif args.command == "export-embedding":
+            from wan_va.noise_inversion.embedding import export_embedding
+
+            print(json.dumps(export_embedding(args.model, args.output), indent=2))
+        elif args.command == "prepare":
+            from .preparation import prepare_collection
+
+            from .config import UNSEEN_TASKS
+
+            if len(set(args.tasks)) != len(args.tasks) or set(args.tasks) & set(
+                UNSEEN_TASKS
+            ):
+                raise ValueError(
+                    "Choose distinct seen tasks; held-out tasks are excluded"
+                )
+            if (
+                min(
+                    args.demos_per_task,
+                    args.points,
+                    args.seeds_per_point,
+                    args.pairs_per_job,
+                )
+                < 1
+            ):
+                raise ValueError("Collection counts must be positive")
+            source = args.trajectories
+            if args.humangen_root:
+                if not args.histories:
+                    raise ValueError(
+                        "--humangen-root requires a fresh --histories directory"
+                    )
+                if args.output.exists() or args.directory.exists():
+                    raise FileExistsError("Choose fresh index and campaign directories")
+                from wan_va.noise_inversion.humangen import convert
+
+                source = convert(args.humangen_root, args.histories, args.tasks)
+            summary = prepare_collection(
+                source,
+                args.output,
+                args.directory,
+                args.tasks,
+                args.demos_per_task,
+                args.points,
+                args.seeds_per_point,
+                args.pairs_per_job,
+                args.cluster,
+                args.hours,
+                args.seed,
+            )
+            print(json.dumps(summary, indent=2))
+            print("Prepared collection. No submission.")
         elif args.command == "rollouts":
             from .rollouts import plan_rollouts
 

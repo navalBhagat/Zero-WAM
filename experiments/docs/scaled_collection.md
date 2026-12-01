@@ -1,0 +1,140 @@
+# Scaled recorded-history collection
+
+Use `noiseicl.py prepare` for a fresh campaign. It keeps original human/robot
+pairings, selects one trajectory interval per demo (longest first, stable ID as
+tie-break), and samples up to ten distinct histories along each trajectory.
+Short recordings contribute fewer histories; no padding or duplicate points.
+
+Default counts are 50 human demos per task and 50 noise seeds per history.
+Ten explicitly selected seen tasks give a ceiling of 250,000 pairs. Choose the
+10 task names before running; the command accepts any positive number of seen
+tasks so the same path can be benchmarked on a smaller subset. Seven unseen tasks
+are rejected. This command does not change model architecture or launch training.
+
+```bash
+source "$HOME/nbhagat-workspace-env.sh"
+conda activate zerowam
+cd "$ZERO_WAM_ROOT"
+module load prun
+# Set this array to your ten selected seen task names:
+# Example: retain the original five tasks and add five seen tasks.
+TASKS=(adjust_bottle beat_block_hammer blocks_ranking_rgb blocks_ranking_size
+       click_alarmclock click_bell dump_bin_bigbin grab_roller handover_block handover_mic)
+```
+
+
+Preparation fails explicitly if fewer than 50 distinct paired human latent files
+are available for any requested task. To download every published pairing rather
+than only the fixed ~20 reference demos, run the following after defining `TASKS`:
+
+```bash
+# First inspect the download size. No video files are selected.
+bash setup/zerowam/download.sh dataset --profile seen \
+  --tasks "${TASKS[@]}" --all-paired-demos --storage-root "$ZERO_WAM_ROOT/data"
+# Then download. Replace 50 with a quota allowance you have checked is available.
+bash setup/zerowam/download.sh dataset --profile seen \
+  --tasks "${TASKS[@]}" --all-paired-demos --storage-root "$ZERO_WAM_ROOT/data" \
+  --download --quota-free-gib 50
+```
+
+The resolver uses the pinned revision's ICL pairing configuration, reports actual
+available demo counts, and requires their latent files. It does not fabricate
+missing demos or infer them from the counts in the paper. These downloads must
+finish before preparation. Only the small pairing metadata is fetched during the
+size-planning step; the selected dataset payload waits for `--download`.
+
+After the download completes, prepare the collection:
+
+```bash
+python experiments/scripts/noiseicl.py prepare \
+  --humangen-root "$ZERO_WAM_ROOT/data/HumanGen" \
+  --histories experiments/datasets/seen10_histories \
+  --tasks "${TASKS[@]}" \
+  --demos-per-task 50 --points 10 --seeds-per-point 50 \
+  --output experiments/datasets/seen10_index \
+  --directory experiments/stages/09_collect_seen10 \
+  --pairs-per-job 100 --cluster das6 --hours 3
+```
+
+Alternatively pass `--trajectories /absolute/path/to/trajectories.jsonl` instead
+of `--humangen-root`/`--histories` to reuse an existing converted-history manifest.
+All output directories must be fresh. Conversion reads cached human/robot latents
+and parquet actions; neither videos nor live simulation are needed.
+
+The grouped per-task split is assigned before noise pairs are scheduled. Shared
+recording/demo groups, all histories and all 50 seeds remain together. Split
+violations are checked. Original simulator seeds are unavailable in HumanGen,
+so underlying scene independence across different recordings remains unverified.
+`preparation.json` reports available and selected demos, actual histories/pairs,
+shortfalls, and job count. The index records split counts. The source snapshot
+and hashed context files retain collection provenance.
+
+Run one batch first, inspect timing/reconstruction checks, and budget disk space
+before submitting more. The 100-pair job default is a starting point, not a measured
+runtime ceiling. No jobs are submitted by preparation.
+
+```bash
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/09_collect_seen10 --limit 1
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/09_collect_seen10
+# Once collection is complete:
+python experiments/scripts/noiseicl.py quality \
+  --directory experiments/stages/09_collect_seen10
+```
+
+The original five-task pilot script remains compatible with its original settings.
+The ordinary `plan` command also accepts `--seeds-per-point` for prebuilt indexes.
+
+## Train the new 200M adapter
+
+The new preset is opt-in. The original 42M architecture and checkpoints remain
+supported. Export the exact pretrained patch embedding once on CPU:
+
+```bash
+python experiments/scripts/noiseicl.py export-embedding \
+  --model "$ZERO_WAM_ROOT/checkpoints/zero-wam-posttrain-robotwin" \
+  --output experiments/datasets/zerowam_patch_embedding.pt
+```
+
+The exporter reads the checkpoint config and only the two patch-projection tensors
+from safetensors shards. It records source hashes and rejects incompatible shapes.
+It does not load the full backbone into memory or generate replacement weights.
+
+```text
+2×2×48 latent patches
+  → frozen pretrained Zero-WAM projection: 192 → 3072
+  → trainable shared projection: 3072 → 1024
+  → 9 blocks, 16 heads, SwiGLU hidden width 4352
+  → output projection and unpatchify
+  → original noise + predicted correction
+```
+
+There are **199,986,880 total / 199,393,984 trainable parameters**. The first
+projection is frozen; the width-reduction projection still learns. This reuses
+Zero-WAM's input embedding weights, not its contextual transformer activations or
+KV cache. Position/modality/chunk embeddings remain adapter-specific. Demo/history
+pooling remains unchanged from the baseline; matching the projection does not
+remove pooling or make the whole context sequence identical to Zero-WAM's.
+
+After collection and quality checks finish, benchmark a small overfit run first:
+
+```bash
+python experiments/scripts/noiseicl.py plan --stage 5 --training-only \
+  --dataset experiments/stages/09_collect_seen10 \
+  --directory experiments/stages/10_overfit_200m --cluster das6 \
+  --adapter-preset zerowam200m \
+  --patch-embedding experiments/datasets/zerowam_patch_embedding.pt \
+  --overfit-pairs 100 --train-steps 100 --batch 8 --hours 3
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/10_overfit_200m --limit 1
+```
+
+The preset fixes width/layers/heads and requires the exported embedding. Training
+checks its hash, optimizes trainable parameters only, and reports total/trainable
+counts. Saved adapter checkpoints contain the frozen embedding weights, so
+inference does not require the separate export or backbone weights for tokenizing.
+Architecture changes require a fresh training run; existing 42M weights cannot be
+converted into a trained 200M adapter. Benchmark runtime/memory before choosing
+full-training steps and batch size. The 250,000 ceiling includes all splits, not
+250,000 training-only examples.

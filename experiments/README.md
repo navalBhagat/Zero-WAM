@@ -280,3 +280,12 @@ fixed checkpoint at quarter strength against ICL, Gaussian, and oracle inversion
 on matched live scenes. No retraining is scheduled. See
 [learned_rollouts.md](docs/learned_rollouts.md) for planning, pilot submission,
 reporting and copying results.
+
+### Larger collection and pretrained-token adapter
+
+Use `noiseicl.py prepare` for configurable task/demo/history/noise-seed counts,
+`download.sh --all-paired-demos` to obtain complete released pairings, and the
+`zerowam200m` training preset to reuse frozen Zero-WAM patch embeddings. See
+[scaled_collection.md](docs/scaled_collection.md) for DAS6 commands, actual-count
+checks and the 200M model specification. These are new campaigns, not measured
+improvements over the completed pilot.

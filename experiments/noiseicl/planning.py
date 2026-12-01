@@ -149,13 +149,21 @@ def plan(directory, settings, contexts=None, dataset=None):
     else:
         jobs = training_jobs(settings, dataset)
 
+    settings_dict = settings.to_dict()
+    if settings.patch_embedding:
+        from wan_va.noise_inversion.records import file_sha256
+
+        path = Path(settings.patch_embedding).resolve()
+        settings_dict.update(
+            patch_embedding=str(path), patch_embedding_sha256=file_sha256(path)
+        )
     directory.mkdir(parents=True, exist_ok=False)
     digest = snapshot(directory / "source.zip")
     stage = "train" if settings.training_only else STAGES[settings.stage]
     manifest = dict(
         schema_version=1,
         stage=stage,
-        settings=settings.to_dict(),
+        settings=settings_dict,
         source_digest=digest,
         jobs=jobs,
     )

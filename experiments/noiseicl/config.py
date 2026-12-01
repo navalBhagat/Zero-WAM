@@ -32,6 +32,9 @@ class Settings:
     heads: int = 8
     overfit_pairs: int = 0
     training_only: bool = False
+    embedding_width: int = 0
+    ffn_width: int = 0
+    patch_embedding: str | None = None
 
     def validate(self):
         if self.stage not in STAGES or self.cluster not in ("das6", "snellius"):
@@ -57,6 +60,12 @@ class Settings:
             or self.width % self.heads
         ):
             raise ValueError("Invalid adapter architecture")
+        if self.embedding_width < 0 or self.ffn_width < 0:
+            raise ValueError("Embedding and feedforward widths cannot be negative")
+        if bool(self.embedding_width) != bool(self.patch_embedding):
+            raise ValueError(
+                "Pretrained embedding width and exported weights must be supplied together"
+            )
         if self.overfit_pairs < 0:
             raise ValueError("overfit_pairs cannot be negative")
         if self.training_only and self.stage != 5:

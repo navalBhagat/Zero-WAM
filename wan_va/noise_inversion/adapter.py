@@ -1,4 +1,5 @@
 """Residual patch transformer; frozen VAE latents supply demonstration/context."""
+
 from dataclasses import asdict, dataclass
 import math
 
@@ -17,13 +18,16 @@ class AdapterConfig:
     heads: int = 8
     context_tokens: int = 256
     architecture: str = "vit"
+    embedding_width: int = 0
+    ffn_width: int = 0
 
 
 class SwiGLU(nn.Module):
-    def __init__(self, width):
+    def __init__(self, width, hidden=0):
         super().__init__()
-        self.input = nn.Linear(width, width * 8)
-        self.output = nn.Linear(width * 4, width)
+        hidden = hidden or width * 4
+        self.input = nn.Linear(width, hidden * 2)
+        self.output = nn.Linear(hidden, width)
 
     def forward(self, value):
         left, right = self.input(value).chunk(2, dim=-1)
@@ -34,10 +38,12 @@ class MLPBlock(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.norm = nn.RMSNorm(config.width)
-        self.feedforward = SwiGLU(config.width)
+        self.feedforward = SwiGLU(config.width, config.ffn_width)
 
     def forward(self, noise, context):
-        return noise + self.feedforward(self.norm(noise + context.mean(dim=1, keepdim=True)))
+        return noise + self.feedforward(
+            self.norm(noise + context.mean(dim=1, keepdim=True))
+        )
 
 
 class AdapterBlock(nn.Module):
@@ -46,14 +52,28 @@ class AdapterBlock(nn.Module):
         self.norm1 = nn.RMSNorm(config.width)
         self.norm2 = nn.RMSNorm(config.width)
         self.norm3 = nn.RMSNorm(config.width)
-        self.self_attention = nn.MultiheadAttention(config.width, config.heads, batch_first=True)
-        self.cross_attention = nn.MultiheadAttention(config.width, config.heads, batch_first=True)
-        self.feedforward = SwiGLU(config.width)
+        self.self_attention = nn.MultiheadAttention(
+            config.width, config.heads, batch_first=True
+        )
+        self.cross_attention = nn.MultiheadAttention(
+            config.width, config.heads, batch_first=True
+        )
+        self.feedforward = SwiGLU(config.width, config.ffn_width)
 
     def forward(self, noise, context):
         normalized = self.norm1(noise)
-        noise = noise + self.self_attention(normalized, normalized, normalized, need_weights=False)[0]
-        noise = noise + self.cross_attention(self.norm2(noise), context, context, need_weights=False)[0]
+        noise = (
+            noise
+            + self.self_attention(
+                normalized, normalized, normalized, need_weights=False
+            )[0]
+        )
+        noise = (
+            noise
+            + self.cross_attention(
+                self.norm2(noise), context, context, need_weights=False
+            )[0]
+        )
         return noise + self.feedforward(self.norm3(noise))
 
 
@@ -63,8 +83,15 @@ class NoiseAdapter(nn.Module):
         self.config = config
         if config.width % config.heads or config.architecture not in ("vit", "mlp"):
             raise ValueError("Invalid adapter width/heads or architecture")
-        size = config.channels * config.patch ** 2
-        self.input = nn.Linear(size, config.width)
+        size = config.channels * config.patch**2
+        self.input = nn.Linear(size, config.embedding_width or config.width)
+        self.reduce = (
+            nn.Linear(config.embedding_width, config.width)
+            if config.embedding_width
+            else nn.Identity()
+        )
+        if config.embedding_width:
+            self.input.requires_grad_(False)
         self.position = nn.Linear(3, config.width, bias=False)
         self.modality = nn.Embedding(3, config.width)
         self.action = nn.Linear(config.action_channels, config.width)
@@ -81,12 +108,23 @@ class NoiseAdapter(nn.Module):
         if channels != self.config.channels or height % p or width % p:
             raise ValueError(f"Invalid latent patch geometry: {latent.shape}")
         tokens = latent.reshape(batch, channels, frames, height // p, p, width // p, p)
-        tokens = tokens.permute(0, 2, 3, 5, 1, 4, 6).reshape(batch, -1, channels * p * p)
-        grid = torch.stack(torch.meshgrid(
-            torch.linspace(-1, 1, frames, device=latent.device),
-            torch.linspace(-1, 1, height // p, device=latent.device),
-            torch.linspace(-1, 1, width // p, device=latent.device), indexing="ij"), dim=-1).reshape(-1, 3)
-        return self.input(tokens) + self.position(grid.to(tokens)) + self.modality.weight[modality]
+        tokens = tokens.permute(0, 2, 3, 5, 1, 4, 6).reshape(
+            batch, -1, channels * p * p
+        )
+        grid = torch.stack(
+            torch.meshgrid(
+                torch.linspace(-1, 1, frames, device=latent.device),
+                torch.linspace(-1, 1, height // p, device=latent.device),
+                torch.linspace(-1, 1, width // p, device=latent.device),
+                indexing="ij",
+            ),
+            dim=-1,
+        ).reshape(-1, 3)
+        return (
+            self.reduce(self.input(tokens))
+            + self.position(grid.to(tokens))
+            + self.modality.weight[modality]
+        )
 
     def context_tokens(self, latent, modality):
         # Pool context spatially before attention; retain a bounded temporal grid.
@@ -101,17 +139,26 @@ class NoiseAdapter(nn.Module):
         dtype = self.input.weight.dtype
         latent = noise.to(dtype)
         tokens = self.tokenize(latent, 0)
-        context = torch.cat((self.context_tokens(demo.to(dtype), 1),
-                             self.context_tokens(robot.to(dtype), 2)), dim=1)
+        context = torch.cat(
+            (
+                self.context_tokens(demo.to(dtype), 1),
+                self.context_tokens(robot.to(dtype), 2),
+            ),
+            dim=1,
+        )
         action_tokens = actions.to(dtype).mean(dim=(-1, -2)).transpose(1, 2)
         context = torch.cat((context, self.action(action_tokens)), dim=1)
-        progress = torch.as_tensor(chunk, device=noise.device, dtype=dtype).reshape(-1, 1, 1)
+        progress = torch.as_tensor(chunk, device=noise.device, dtype=dtype).reshape(
+            -1, 1, 1
+        )
         tokens = tokens + self.progress(progress / 100)
         for block in self.blocks:
             tokens = block(tokens, context)
         batch, channels, frames, height, width = noise.shape
         p = self.config.patch
-        residual = self.output(tokens).reshape(batch, frames, height // p, width // p, channels, p, p)
+        residual = self.output(tokens).reshape(
+            batch, frames, height // p, width // p, channels, p, p
+        )
         residual = residual.permute(0, 4, 1, 2, 5, 3, 6).reshape_as(noise)
         return noise + residual.to(original_dtype)
 
