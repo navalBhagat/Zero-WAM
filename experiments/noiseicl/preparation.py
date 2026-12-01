@@ -15,7 +15,7 @@ def prepare_collection(
     output,
     directory,
     tasks,
-    demos_per_task=50,
+    trajectories_per_task=50,
     points=10,
     seeds=50,
     pairs_per_job=100,
@@ -25,8 +25,8 @@ def prepare_collection(
 ):
     if not tasks or len(set(tasks)) != len(tasks) or set(tasks) & set(UNSEEN_TASKS):
         raise ValueError("Choose distinct seen tasks; held-out tasks are excluded")
-    if min(demos_per_task, points, seeds, pairs_per_job) < 1:
-        raise ValueError("Demo, history, seed and job counts must be positive")
+    if min(trajectories_per_task, points, seeds, pairs_per_job) < 1:
+        raise ValueError("Trajectory, history, seed and job counts must be positive")
     settings = Settings(
         stage=4,
         cluster=cluster,
@@ -56,22 +56,23 @@ def prepare_collection(
         inventory[task] = dict(
             available_trajectories=len(candidates), available_demos=len(demos)
         )
-        if len(demos) < demos_per_task:
+        if len(candidates) < trajectories_per_task:
             missing.append(
-                f"{task}: requested {demos_per_task} demos, found {len(demos)}"
+                f"{task}: requested {trajectories_per_task} trajectories, found {len(candidates)}"
             )
             continue
-        for demo in sorted(demos)[:demos_per_task]:
-            # Keep one original pairing per demo. Prefer the longest cached interval;
-            # never cross-pair demos or duplicate histories to fill a quota.
-            row = min(
-                demos[demo],
-                key=lambda r: (-int(r["chunk_count"]), str(r["trajectory_id"])),
-            )
-            selected.append(row)
+        # Retain original pairings, including reuse of a demo across recordings.
+        chosen = sorted(candidates, key=lambda row: str(row["trajectory_id"]))[
+            :trajectories_per_task
+        ]
+        selected.extend(chosen)
+        inventory[task].update(
+            selected_trajectories=len(chosen),
+            selected_demos=len({row["demo_latent"] for row in chosen}),
+        )
     if missing:
         raise ValueError(
-            "Insufficient released/downloaded demos: " + "; ".join(missing)
+            "Insufficient released/downloaded trajectories: " + "; ".join(missing)
         )
     output.mkdir(parents=True)
     manifest = output / "trajectories.jsonl"
@@ -81,7 +82,7 @@ def prepare_collection(
         output,
         points=points,
         task_limit=len(tasks),
-        trajectories_per_task=demos_per_task,
+        trajectories_per_task=trajectories_per_task,
     )
     errors = split_violations([read_json(context["path"]) for context in contexts])
     if errors:
@@ -92,16 +93,15 @@ def prepare_collection(
         tasks={
             task: dict(
                 **inventory[task],
-                selected_demos=demos_per_task,
                 contexts=counts[task],
                 pairs=counts[task] * seeds,
-                history_shortfall=demos_per_task * points - counts[task],
+                history_shortfall=trajectories_per_task * points - counts[task],
             )
             for task in tasks
         },
         contexts=len(contexts),
         pairs=len(contexts) * seeds,
-        pair_ceiling=len(tasks) * demos_per_task * points * seeds,
+        pair_ceiling=len(tasks) * trajectories_per_task * points * seeds,
         seeds_per_context=seeds,
         points_per_trajectory=points,
         jobs=len(result["jobs"]),

@@ -1,11 +1,12 @@
 # Scaled recorded-history collection
 
 Use `noiseicl.py prepare` for a fresh campaign. It keeps original human/robot
-pairings, selects one trajectory interval per demo (longest first, stable ID as
-tie-break), and samples up to ten distinct histories along each trajectory.
+pairings, selects 50 robot trajectory intervals per task in stable ID order,
+and samples up to ten distinct histories along each trajectory. Human demos may
+be shared across those trajectories; no minimum unique-demo count is imposed.
 Short recordings contribute fewer histories; no padding or duplicate points.
 
-Default counts are 50 human demos per task and 50 noise seeds per history.
+Default counts are 50 robot trajectories per task and 50 noise seeds per history.
 Ten explicitly selected seen tasks give a ceiling of 250,000 pairs. Choose the
 10 task names before running; the command accepts any positive number of seen
 tasks so the same path can be benchmarked on a smaller subset. Seven unseen tasks
@@ -23,8 +24,9 @@ TASKS=(adjust_bottle beat_block_hammer blocks_ranking_rgb blocks_ranking_size
 ```
 
 
-Preparation fails explicitly if fewer than 50 distinct paired human latent files
-are available for any requested task. To download every published pairing rather
+Preparation requires 50 robot trajectories per task, each with its published human
+pairing. The current release maps these to 19–20 distinct human demos per task;
+50 ICL samples must not be interpreted as 50 distinct human demonstrations. To download every published pairing rather
 than only the fixed ~20 reference demos, run the following after defining `TASKS`:
 
 ```bash
@@ -50,7 +52,7 @@ python experiments/scripts/noiseicl.py prepare \
   --humangen-root "$ZERO_WAM_ROOT/data/HumanGen" \
   --histories experiments/datasets/seen10_histories \
   --tasks "${TASKS[@]}" \
-  --demos-per-task 50 --points 10 --seeds-per-point 50 \
+  --trajectories-per-task 50 --points 10 --seeds-per-point 50 \
   --output experiments/datasets/seen10_index \
   --directory experiments/stages/09_collect_seen10 \
   --pairs-per-job 100 --cluster das6 --hours 3
@@ -66,7 +68,7 @@ recording/demo groups, all histories and all 50 seeds remain together. Split
 violations are checked. Original simulator seeds are unavailable in HumanGen,
 so underlying scene independence across different recordings remains unverified.
 `preparation.json` reports available and selected demos, actual histories/pairs,
-shortfalls, and job count. The index records split counts. The source snapshot
+shortfalls, and job count. A shared human demo never crosses split boundaries. The index records split counts. The source snapshot
 and hashed context files retain collection provenance.
 
 Run one batch first, inspect timing/reconstruction checks, and budget disk space
@@ -138,3 +140,24 @@ Architecture changes require a fresh training run; existing 42M weights cannot b
 converted into a trained 200M adapter. Benchmark runtime/memory before choosing
 full-training steps and batch size. The 250,000 ceiling includes all splits, not
 250,000 training-only examples.
+
+## Recover after the earlier distinct-demo preparation error
+
+Conversion already completed if all task counts were printed. After syncing the
+fix, reuse its manifest; do not reconvert or delete the converted histories:
+
+```bash
+python experiments/scripts/noiseicl.py prepare \
+  --trajectories experiments/datasets/seen10_histories/trajectories.jsonl \
+  --tasks "${TASKS[@]}" \
+  --trajectories-per-task 50 --points 10 --seeds-per-point 50 \
+  --output experiments/datasets/seen10_index \
+  --directory experiments/stages/09_collect_seen10 \
+  --pairs-per-job 100 --cluster das6 --hours 3
+```
+
+The obsolete `--demos-per-task` option was replaced with the accurate
+`--trajectories-per-task` name. The old validation error occurred before index or
+campaign creation; if those paths exist from another attempt, use fresh paths.
+This prepares jobs without submitting them. Inspect `preparation.json` for actual
+pair counts before submitting the first benchmark job.

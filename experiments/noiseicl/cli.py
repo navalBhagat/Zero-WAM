@@ -136,7 +136,12 @@ def main():
     sources.add_argument("--humangen-root", type=Path)
     prepare.add_argument("--histories", type=Path)
     prepare.add_argument("--tasks", nargs="+", required=True)
-    prepare.add_argument("--demos-per-task", type=int, default=50)
+    prepare.add_argument(
+        "--trajectories-per-task",
+        type=int,
+        default=50,
+        help="Robot recordings per task; human demos may be shared",
+    )
     prepare.add_argument("--points", type=int, default=10)
     prepare.add_argument("--seeds-per-point", type=int, default=50)
     prepare.add_argument("--pairs-per-job", type=int, default=100)
@@ -249,7 +254,7 @@ def main():
                 )
             if (
                 min(
-                    args.demos_per_task,
+                    args.trajectories_per_task,
                     args.points,
                     args.seeds_per_point,
                     args.pairs_per_job,
@@ -273,7 +278,7 @@ def main():
                 args.output,
                 args.directory,
                 args.tasks,
-                args.demos_per_task,
+                args.trajectories_per_task,
                 args.points,
                 args.seeds_per_point,
                 args.pairs_per_job,
