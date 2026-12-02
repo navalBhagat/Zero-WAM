@@ -281,3 +281,125 @@ def test_learned_rollout_scales_each_fresh_correction_without_teacher_or_action_
     assert all(
         row["correction_scale"] == 0.25 and not row["teacher_uses_text"] for row in rows
     )
+
+
+def test_recorded_collection_skips_final_generation_and_preserves_oracle_targets(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
+    for chunk in (0, 1):
+        results = []
+        for collection_only in (False, True):
+            server = Server()
+            infer = server._infer_icl
+            requests = []
+
+            def tracked_infer(observation):
+                requests.append(observation)
+                result = infer(observation)
+                if observation.get("video_only"):
+                    del server.last_predicted_actions
+                return result
+
+            server._infer_icl = tracked_infer
+            output = tmp_path / f"{chunk}_{collection_only}"
+            session = OnlineSession(
+                server,
+                dict(
+                    prompt="",
+                    icl_video_path="",
+                    icl_latent_path="demo",
+                    noise_session=dict(
+                        method="oracle", directory=str(output), seed=1234
+                    ),
+                ),
+            )
+            session.initial_frame = torch.zeros(1, 48, 1, 4, 4)
+            if chunk:
+                session.history = [
+                    dict(
+                        video=torch.ones(1, 48, 2, 4, 4),
+                        actions=torch.zeros(1, 30, 2, 16, 1),
+                    )
+                ]
+            session.sample({}, collection_only=collection_only)
+            assert len(requests) == (1 if collection_only else 2)
+            assert requests[0]["video_only"] is True
+            if collection_only:
+                assert not hasattr(server, "last_predicted_actions")
+                assert server.use_icl is False
+            pair = torch.load(output / f"pairs/chunk_{chunk:04d}.pt", weights_only=True)
+            record = json.loads((output / "chunks.jsonl").read_text())
+            assert record["collection_only"] == collection_only
+            results.append((pair, record))
+        for key in ("original", "recovered", "target", "mask", "action_noise"):
+            assert torch.equal(results[0][0][key], results[1][0][key])
+        assert (
+            results[0][1]["reconstruction_error"]
+            == results[1][1]["reconstruction_error"]
+        )
+
+
+def test_collection_mode_rejects_non_oracle_session(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
+    session = OnlineSession(
+        Server(),
+        dict(
+            prompt="",
+            icl_video_path="",
+            icl_latent_path="demo",
+            noise_session=dict(method="control", directory=str(tmp_path), seed=1234),
+        ),
+    )
+    with pytest.raises(ValueError, match="requires the oracle"):
+        session.sample({}, collection_only=True)
+
+
+def test_collection_entrypoint_uses_video_only_teacher(tmp_path, monkeypatch):
+    from wan_va.noise_inversion.collection import collect_context
+
+    monkeypatch.setitem(
+        sys.modules,
+        "wan_va.modules.icl_model",
+        SimpleNamespace(OBSERVATION_CACHE_TYPE=0),
+    )
+    initial = tmp_path / "initial.pt"
+    torch.save(dict(initial_frame=torch.zeros(1, 48, 1, 4, 4)), initial)
+    context = tmp_path / "context.json"
+    context.write_text(
+        json.dumps(dict(demo_latent="demo", initial=str(initial), history=[]))
+    )
+    server = Server()
+    infer = server._infer_icl
+
+    def teacher_only(observation):
+        assert observation.get("video_only") is True
+        result = infer(observation)
+        del server.last_predicted_actions
+        return result
+
+    server._infer_icl = teacher_only
+    result = collect_context(
+        server,
+        dict(
+            collect_context=str(context), seed=1234, output=str(tmp_path / "collected")
+        ),
+    )
+    assert result["pair"]["collection_only"] is True
+    assert len(server.calls) == 1
+    assert result["pair"]["reconstruction_error"] < 1e-6
+    assert (
+        torch.load(result["pair"]["pair"], weights_only=True)["recovered"]
+        .isfinite()
+        .all()
+    )

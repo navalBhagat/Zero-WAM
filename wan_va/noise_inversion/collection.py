@@ -38,7 +38,7 @@ def collect_context(server, request):
         server, read_json(path), "oracle", request["seed"], request["output"]
     )
     # Each fixed-history pair starts its own noise stream, regardless of chunk.
-    session.sample({})
+    session.sample({}, collection_only=True)
     record = read_lines(session.root / "chunks.jsonl")[-1]
     record.update(
         context=str(path.resolve()),

@@ -161,3 +161,67 @@ The obsolete `--demos-per-task` option was replaced with the accurate
 campaign creation; if those paths exist from another attempt, use fresh paths.
 This prepares jobs without submitting them. Inspect `preparation.json` for actual
 pair counts before submitting the first benchmark job.
+
+## Collection without the unused action-generation pass
+
+Recorded-data collection now stops after teacher video generation, reverse flow,
+and forward reconstruction checking. The final student video/action generation
+used by live oracle rollouts is skipped. Original noise, action noise, inversion
+noise, teacher targets, masks and reconstruction errors are still saved. The
+record marks `collection_only: true`. Live oracle rollouts still generate actions.
+
+After syncing the new code on DAS6, plan fresh campaigns: old campaigns are pinned
+to the earlier source hash and cannot be resumed with modified code. Keep their
+existing outputs; these commands do not overwrite or import them.
+
+Use the existing history index to preserve the same 3,103 contexts and grouped
+splits. A one-seed campaign contains 3,103 pairs / 32 jobs at 100 pairs per job.
+Start by submitting just one job (100 different contexts, one seed each):
+
+```bash
+source "$HOME/nbhagat-workspace-env.sh"
+conda activate zerowam
+cd "$ZERO_WAM_ROOT"
+module load prun
+
+python experiments/scripts/noiseicl.py plan \
+  --stage 4 --contexts experiments/datasets/seen10_index/index.json \
+  --seeds-per-point 1 --pairs-per-job 100 \
+  --directory experiments/stages/09_collect_seen10_s1_videoonly \
+  --cluster das6 --hours 3
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/09_collect_seen10_s1_videoonly --limit 1
+# After the first job finishes:
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/09_collect_seen10_s1_videoonly
+```
+
+Compare the reported mean pair seconds and reconstruction errors with the earlier
+pilot. No speedup is assumed before this run. To collect the remaining one-seed
+pilot jobs, submit up to 31 more, within the permitted DAS6 usage window:
+
+```bash
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/09_collect_seen10_s1_videoonly \
+  --limit 31 --max-concurrent 5
+```
+
+If the pilot is satisfactory, plan the full 50-seed collection separately using
+the same optimized path. For this index the count is 155,150 pairs / 1,552 jobs:
+
+```bash
+python experiments/scripts/noiseicl.py plan \
+  --stage 4 --contexts experiments/datasets/seen10_index/index.json \
+  --seeds-per-point 50 --pairs-per-job 100 \
+  --directory experiments/stages/09_collect_seen10_s50_videoonly \
+  --cluster das6 --hours 3
+# Run one full-campaign job first; then submit more within your allocation.
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/09_collect_seen10_s50_videoonly --limit 1
+```
+
+The pilot seed is also the first replica of the 50-seed plan. Independent campaigns
+do not automatically share completed pairs, so these jobs will regenerate that
+seed rather than silently mixing artifacts. Keep the one-seed campaign as a
+separate pilot. Do not edit the executable code again between planning and running
+either campaign. Use fresh directory names if any example output already exists.

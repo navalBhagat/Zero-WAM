@@ -154,9 +154,23 @@ class OnlineSession:
 
         recovered = integrate(target.float(), sigmas.flip(0), velocity, observed)
         reconstruction = integrate(recovered, sigmas, velocity, observed)
+        if (
+            not torch.isfinite(recovered).all()
+            or not torch.isfinite(reconstruction).all()
+        ):
+            raise RuntimeError("Inversion produced nonfinite noise or reconstruction")
         return recovered, relative_error(reconstruction, target, not self.history)
 
-    def sample(self, observation):
+    def sample(self, observation, *, collection_only=False):
+        """Collect oracle targets, or generate executable actions for live control.
+
+        Collection already checks the recovered noise with a forward integration.
+        It does not need the additional video/action generation used by rollouts.
+        """
+        if collection_only and self.method != "oracle":
+            raise ValueError(
+                "Recorded collection requires the oracle teacher/inversion path"
+            )
         started = time.perf_counter()
         server = self.server
         index = len(self.history)
@@ -201,7 +215,8 @@ class OnlineSession:
             if self.method == "oracle":
                 self.build_context(False)
                 recovered, error = self.reverse(target)
-        if self.method != "icl":
+        result = None
+        if self.method != "icl" and not collection_only:
             if self.method == "learned":
                 history, actions = self.context()
                 with torch.no_grad():
@@ -223,7 +238,7 @@ class OnlineSession:
                     action_noise=action_noise,
                 )
             )
-        else:
+        elif self.method == "icl":
             result = teacher_action
         if self.method == "oracle":
             mask = torch.ones_like(original)
@@ -237,7 +252,7 @@ class OnlineSession:
                 mask=mask,
                 action_noise=action_noise,
             )
-        if (
+        if not collection_only and (
             not torch.isfinite(server.last_predicted_latents).all()
             or not torch.isfinite(server.last_predicted_actions).all()
         ):
@@ -247,6 +262,7 @@ class OnlineSession:
             chunk=index,
             seed=seed,
             method=self.method,
+            collection_only=collection_only,
             reconstruction_error=error,
             correction_scale=(
                 self.correction_scale if self.method == "learned" else None
