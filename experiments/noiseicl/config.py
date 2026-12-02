@@ -22,6 +22,7 @@ class Settings:
     scene_start: int = 100000
     hours: float = 3.0
     pairs_per_job: int = 25
+    collection_cache_mib: int = 1024
     points_per_trajectory: int = 10
     seeds_per_point: int = 2
     train_steps: int = 5000
@@ -66,6 +67,8 @@ class Settings:
             raise ValueError(
                 "Pretrained embedding width and exported weights must be supplied together"
             )
+        if self.collection_cache_mib < 0:
+            raise ValueError("Collection cache memory budget cannot be negative")
         if self.overfit_pairs < 0:
             raise ValueError("overfit_pairs cannot be negative")
         if self.training_only and self.stage != 5:

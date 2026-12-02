@@ -47,6 +47,7 @@ class OnlineSession:
             self.demo,
             cached_text,
         )
+        self.context_cache = None
         self.adapter = None
         if self.method == "learned":
             from .adapter import load_adapter
@@ -57,6 +58,8 @@ class OnlineSession:
     def build_context(self, use_demo):
         """Rebuild caches from actual observations; never reuse teacher predictions."""
         server = self.server
+        if self.context_cache is not None and self.context_cache.restore(use_demo):
+            return
         server._reset(
             prompt=self.request.get("prompt", ""),
             use_icl=use_demo,
@@ -97,6 +100,9 @@ class OnlineSession:
         # which must not be reset by a teacher/student cache rebuild.
         if self.encoder_cache is not None:
             server.streaming_vae.feat_cache = self.encoder_cache
+
+        if self.context_cache is not None:
+            self.context_cache.capture(use_demo)
 
     def noise(self):
         """Advance the episode stream in the original sampler's draw order."""

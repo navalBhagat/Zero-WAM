@@ -221,6 +221,17 @@ def report(directory, plots=False, campaigns=None):
             sum(p["seconds"] for p in completed) / len(completed) if completed else None
         ),
     )
+    cache_records = [
+        row["context_cache"] for row in completed if "context_cache" in row
+    ]
+    if cache_records:
+        quality["context_cache"] = dict(
+            pairs_with_reuse=sum(row["hits"] > 0 for row in cache_records),
+            pairs_with_cache_disabled=sum(not row["enabled"] for row in cache_records),
+            hits=sum(row["hits"] for row in cache_records),
+            misses=sum(row["misses"] for row in cache_records),
+            peak_retained_mib=max(row["bytes"] for row in cache_records) / 1024**2,
+        )
     save_json(directory / "collection.json", quality)
     macros = {}
     for method in dict.fromkeys(row["method"] for row in tables):

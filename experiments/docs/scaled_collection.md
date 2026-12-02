@@ -225,3 +225,54 @@ do not automatically share completed pairs, so these jobs will regenerate that
 seed rather than silently mixing artifacts. Keep the one-seed campaign as a
 separate pilot. Do not edit the executable code again between planning and running
 either campaign. Use fresh directory names if any example output already exists.
+
+## Reuse a fixed context across consecutive seeds
+
+Recorded collection retains one history at a time: its loaded CPU inputs plus
+separate clean teacher and student attention-cache snapshots. Each pair gets an
+independently reseeded noise generator. Restoring the teacher includes its cached
+caption conditioning; restoring the student removes that conditioning. Prediction
+tokens are not allowed in stored context snapshots. Job layout and solver settings
+are unchanged; live rollouts and replay do not use the collection cache.
+
+Cache tensors share immutable storage: the ICL model appends/prunes by replacing
+tensors. Capture/restore copy their dictionary containers, so generated prediction
+entries and pruning cannot modify the retained snapshots. A context/file-stat,
+model or settings change invalidates reuse. A non-collection server request drops
+the retained collection session. Only one context is retained per server worker.
+
+The default budget for retained teacher/student KV tensors is **1024 MiB**.
+`--collection-cache-mib 0` disables reuse. If a context exceeds the configured
+budget, snapshots are released and its caches are rebuilt normally; loaded
+recorded inputs can still be reused. This budget is not a bound on total GPU
+memory, which also includes model weights, activations and the active cache.
+Do not increase it without checking the pilot's GPU memory usage.
+
+Use several seeds per history to measure reuse; a one-seed campaign has no warm
+cache hits. After syncing the updated code, create a fresh ten-seed pilot and run
+only its first job:
+
+```bash
+python experiments/scripts/noiseicl.py plan \
+  --stage 4 --contexts experiments/datasets/seen10_index/index.json \
+  --seeds-per-point 10 --pairs-per-job 100 --collection-cache-mib 1024 \
+  --directory experiments/stages/09_collect_seen10_s10_cached \
+  --cluster das6 --hours 3
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/09_collect_seen10_s10_cached --limit 1
+# After completion:
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/09_collect_seen10_s10_cached
+```
+
+`collection.context_cache` reports pairs with reuse, cache hits/misses, disabled
+pairs, and peak retained MiB. Individual pair records include the same counters
+for that pair (normally two hits after the first seed of a retained context).
+Check those counters, mean pair time, reconstruction error and job GPU memory.
+Reuse is automatic when supported and within budget; no speedup is assumed until
+this pilot runs. The current first-job histories are not a full-task benchmark.
+
+For the 50-seed dataset use the same flags with `--seeds-per-point 50` and a fresh
+campaign directory such as `09_collect_seen10_s50_cached`. Old campaign source
+snapshots cannot be resumed with changed code; keep their outputs. No collected
+pairs are automatically imported between campaigns.

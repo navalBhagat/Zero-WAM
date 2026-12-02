@@ -24,6 +24,12 @@ def main():
     p.add_argument("--contexts", type=Path)
     p.add_argument("--dataset", type=Path)
     p.add_argument("--pairs-per-job", type=int, default=25)
+    p.add_argument(
+        "--collection-cache-mib",
+        type=int,
+        default=1024,
+        help="Retained teacher/student context budget; 0 disables reuse",
+    )
     p.add_argument("--seeds-per-point", type=int, default=2)
     p.add_argument("--train-steps", type=int, default=5000)
     p.add_argument(
@@ -189,6 +195,7 @@ def main():
                 sampling_seed=args.seed,
                 hours=args.hours,
                 pairs_per_job=args.pairs_per_job,
+                collection_cache_mib=args.collection_cache_mib,
                 seeds_per_point=args.seeds_per_point,
                 train_steps=args.train_steps,
                 effective_batch=args.batch,

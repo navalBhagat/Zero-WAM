@@ -739,6 +739,14 @@ class WanICLTransformer3DModel(ModelMixin, ConfigMixin):
             for block in self.blocks:
                 block.attn1.clear_cache(cache_name)
 
+    def snapshot_context_cache(self, cache_name="pos"):
+        from ..noise_inversion.cache_snapshot import ICLCacheSnapshot
+
+        return ICLCacheSnapshot.capture(self, cache_name)
+
+    def restore_context_cache(self, snapshot):
+        snapshot.restore(self)
+
     def _prune_cache(self, keep: torch.Tensor, cache_name: str = "pos") -> None:
         if self.type_ids_cache is None:
             return

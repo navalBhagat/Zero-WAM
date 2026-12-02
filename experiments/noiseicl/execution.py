@@ -185,7 +185,7 @@ def evaluate(campaign, manifest, job):
         return summary
 
 
-def collect(campaign, job, client, source_digest):
+def collect(campaign, job, client, source_digest, cache_mib=1024):
     from evaluation.robotwin.watchdog import guarded_call
 
     os.environ["NOISE_INVERSION_STEP_TIMEOUT"] = os.environ.get(
@@ -211,6 +211,7 @@ def collect(campaign, job, client, source_digest):
                 client.infer,
                 dict(
                     collect_context=pair["context"],
+                    collection_cache_mib=cache_mib,
                     output=str(directory),
                     seed=pair["seed"],
                 ),
@@ -310,6 +311,7 @@ def execute(campaign, name):
             job,
             WebsocketClientPolicy(host="127.0.0.1", port=int(os.environ["PORT"])),
             manifest["source_digest"],
+            cache_mib=manifest["settings"].get("collection_cache_mib", 1024),
         )
     elif job["kind"] == "adapter_diagnostics":
         from wan_va.noise_inversion.diagnostics import run_adapter_diagnostics

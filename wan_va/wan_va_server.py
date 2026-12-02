@@ -1325,6 +1325,8 @@ class VA_Server:
         compute_kv_cache = obs.get('compute_kv_cache', False)
 
         if self.use_icl_model:
+            if not obs.get("collect_context"):
+                self.recorded_context_reuse = None
             if obs.get("replay_case"):
                 from .noise_inversion.replay import replay_pair
                 return replay_pair(self, obs)
