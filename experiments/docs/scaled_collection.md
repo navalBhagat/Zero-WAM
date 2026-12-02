@@ -276,3 +276,74 @@ For the 50-seed dataset use the same flags with `--seeds-per-point 50` and a fre
 campaign directory such as `09_collect_seen10_s50_cached`. Old campaign source
 snapshots cannot be resumed with changed code; keep their outputs. No collected
 pairs are automatically imported between campaigns.
+
+## Reuse completed pairs instead of collecting them again
+
+Use `reuse-pairs`, not a manual directory move: pair records contain absolute
+paths, original source digests and context hashes. The command matches planned
+IDs, noise seeds, context hashes and splits, checks CPU tensors, and rejects
+incompatible solver/model-path/dtype/conditioning metadata. This cannot verify
+that backbone files were never changed in place; old collection records do not
+contain their weight hashes. Keep using the same backbone weights.
+
+Because adding this command changes executable source, first sync the code and
+plan a fresh destination before submitting any of its jobs. Retain the same
+history index, seed count and base sampling seed. For the ten-seed campaign:
+
+```bash
+python experiments/scripts/noiseicl.py plan \
+  --stage 4 --contexts experiments/datasets/seen10_index/index.json \
+  --seeds-per-point 10 --pairs-per-job 100 --collection-cache-mib 1024 \
+  --directory experiments/stages/09_collect_seen10_s10_resume \
+  --cluster das6 --hours 3
+
+# Preview: validates matches but does not import data.
+python experiments/scripts/noiseicl.py reuse-pairs \
+  --directory experiments/stages/09_collect_seen10_s10_resume \
+  --sources experiments/stages/09_collect_seen10_s10_cached \
+            experiments/stages/09_collect_seen10_s10 \
+            experiments/stages/09_collect_seen10_s1_videoonly \
+  --mode hardlink
+
+# Import validated matches and update completed-job summaries.
+python experiments/scripts/noiseicl.py reuse-pairs \
+  --directory experiments/stages/09_collect_seen10_s10_resume \
+  --sources experiments/stages/09_collect_seen10_s10_cached \
+            experiments/stages/09_collect_seen10_s10 \
+            experiments/stages/09_collect_seen10_s1_videoonly \
+  --mode hardlink --apply
+
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/09_collect_seen10_s10_resume
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/09_collect_seen10_s10_resume \
+  --limit 311 --max-concurrent 5
+```
+
+Remove any source argument whose campaign no longer exists. Sources are considered
+in the listed order; each pair is imported at most once. Completed eligible pairs
+from partially completed jobs are included. Unfinished, fallback and out-of-plan
+pairs are skipped. A fifty-seed source can supply its matching ten-seed subset.
+Context/split/protocol mismatches stop import rather than silently mixing targets.
+
+`hardlink` stores a second filename for the same tensor bytes on the same
+filesystem, avoiding payload duplication. It does not create a symlink dependency
+on the old filename; unlinking the old tensor does not remove the destination
+file. Treat both names as immutable: editing their bytes affects both. Use
+`--mode copy` on different filesystems or for independent physical copies. This
+command never deletes source files. Keep source campaigns until final quality
+checks and provenance review are complete.
+
+Original generation source digests and timings are preserved. The destination
+manifest registers imported record/tensor hashes, and `imports/` archives source
+records, manifests and available code snapshots. Fully populated jobs are marked
+complete. Partly populated jobs run normally and skip their completed pairs.
+Rerunning an import is idempotent and can finish an interrupted import; it refuses
+a destination with submission attempts, so import before scheduling any jobs.
+
+Reports distinguish `reused_pairs`, `newly_collected_pairs` and
+`mean_new_pair_seconds`; the ordinary mean includes original historical generation
+times. The usual dataset-quality command validates imported receipts/hashes too.
+A partial collection naturally fails the missing-pair checks until the remaining
+jobs complete. Do not mix the separate pilot and full datasets by manually copying
+files or editing source hashes.

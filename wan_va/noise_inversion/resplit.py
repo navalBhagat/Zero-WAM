@@ -80,6 +80,13 @@ def resplit_collection(
                 source_split=record["split"],
             )
             save_json(output / "pairs" / pair["id"] / "record.json", updated_record)
+            imported = updated.get("imported_pairs", {}).get(pair["id"])
+            if imported is not None:
+                from .records import file_sha256
+
+                imported["record_sha256"] = file_sha256(
+                    output / "pairs" / pair["id"] / "record.json"
+                )
             pair.update(replacement)
         save_json(output / "jobs" / job["name"] / "settings.json", job)
         save_json(

@@ -221,8 +221,22 @@ def report(directory, plots=False, campaigns=None):
             sum(p["seconds"] for p in completed) / len(completed) if completed else None
         ),
     )
+    reused = [row for row in completed if row.get("reused_from")]
+    if reused:
+        generated = [row for row in completed if not row.get("reused_from")]
+        quality.update(
+            reused_pairs=len(reused),
+            newly_collected_pairs=len(generated),
+            mean_new_pair_seconds=(
+                sum(row["seconds"] for row in generated) / len(generated)
+                if generated
+                else None
+            ),
+        )
     cache_records = [
-        row["context_cache"] for row in completed if "context_cache" in row
+        row["context_cache"]
+        for row in completed
+        if "context_cache" in row and not row.get("reused_from")
     ]
     if cache_records:
         quality["context_cache"] = dict(

@@ -185,7 +185,9 @@ def evaluate(campaign, manifest, job):
         return summary
 
 
-def collect(campaign, job, client, source_digest, cache_mib=1024):
+def collect(
+    campaign, job, client, source_digest, cache_mib=1024, expected_protocol=None
+):
     from evaluation.robotwin.watchdog import guarded_call
 
     os.environ["NOISE_INVERSION_STEP_TIMEOUT"] = os.environ.get(
@@ -216,6 +218,10 @@ def collect(campaign, job, client, source_digest, cache_mib=1024):
                     seed=pair["seed"],
                 ),
             )["pair"]
+            if expected_protocol is not None:
+                from wan_va.noise_inversion.pair_provenance import verify_protocol
+
+                verify_protocol(result, expected_protocol)
             row = dict(
                 pair,
                 **{key: value for key, value in result.items() if key not in pair},
@@ -312,6 +318,7 @@ def execute(campaign, name):
             WebsocketClientPolicy(host="127.0.0.1", port=int(os.environ["PORT"])),
             manifest["source_digest"],
             cache_mib=manifest["settings"].get("collection_cache_mib", 1024),
+            expected_protocol=manifest.get("collection_protocol"),
         )
     elif job["kind"] == "adapter_diagnostics":
         from wan_va.noise_inversion.diagnostics import run_adapter_diagnostics

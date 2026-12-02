@@ -156,6 +156,13 @@ def main():
     prepare.add_argument("--cluster", choices=("das6", "snellius"), default="das6")
     prepare.add_argument("--hours", type=float, default=3)
     prepare.add_argument("--seed", type=int, default=1234)
+    reuse = commands.add_parser(
+        "reuse-pairs", help="Import matching completed pairs; dry run unless --apply"
+    )
+    reuse.add_argument("--directory", type=Path, required=True)
+    reuse.add_argument("--sources", type=Path, nargs="+", required=True)
+    reuse.add_argument("--mode", choices=("copy", "hardlink"), default="copy")
+    reuse.add_argument("--apply", action="store_true")
     export = commands.add_parser(
         "export-embedding", help="Export frozen Zero-WAM patch projection on CPU"
     )
@@ -243,6 +250,15 @@ def main():
         elif args.command == "report":
             print(
                 json.dumps(report(args.directory, args.plots, args.campaigns), indent=2)
+            )
+        elif args.command == "reuse-pairs":
+            from .reuse import import_pairs
+
+            print(
+                json.dumps(
+                    import_pairs(args.directory, args.sources, args.apply, args.mode),
+                    indent=2,
+                )
             )
         elif args.command == "export-embedding":
             from wan_va.noise_inversion.embedding import export_embedding

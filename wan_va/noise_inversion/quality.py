@@ -137,10 +137,9 @@ def inspect_dataset(
                 != expected_hash
             ):
                 raise ValueError("Context changed since collection was planned")
-            if record.get("source_digest") != manifest["source_digest"]:
-                raise ValueError(
-                    "Pair source digest differs from collection source digest"
-                )
+            from .pair_provenance import verify_pair_provenance
+
+            verify_pair_provenance(path, record, manifest)
             if context_path not in contexts:
                 contexts[context_path] = read_json(context_path)
             context = contexts[context_path]
