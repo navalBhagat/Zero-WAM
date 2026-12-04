@@ -10,6 +10,7 @@ import torch
 
 from .adapter import AdapterConfig, NoiseAdapter
 from .dataset import SPLITS, load_example, load_examples as examples
+from .training_config import TrainingHyperparameters
 
 
 def loss_for(model, record, context, device):
@@ -112,6 +113,7 @@ def restore_training_state(path, model, optimizer, signature, device):
 
 
 def train(dataset, output, settings):
+    hyperparameters = TrainingHyperparameters.from_settings(settings)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     records = examples(dataset)
@@ -129,6 +131,7 @@ def train(dataset, output, settings):
         batch=settings["effective_batch"],
         overfit_pairs=overfit_pairs,
         patch_embedding_sha256=settings.get("patch_embedding_sha256"),
+        hyperparameters=asdict(hyperparameters),
     )
     signature = hashlib.sha256(
         json.dumps(signature_data, sort_keys=True).encode()
@@ -155,7 +158,9 @@ def train(dataset, output, settings):
             raise ValueError("Pretrained embedding changed since planning")
         initialize_embedding(model, path)
     optimizer = torch.optim.AdamW(
-        (p for p in model.parameters() if p.requires_grad), lr=1e-4
+        (p for p in model.parameters() if p.requires_grad),
+        lr=hyperparameters.learning_rate,
+        weight_decay=hyperparameters.weight_decay,
     )
     start, best = restore_training_state(
         output / "latest.pt", model, optimizer, signature, device
@@ -164,7 +169,10 @@ def train(dataset, output, settings):
         train_loss = run_training_step(
             model, optimizer, partitions["train"], device, settings["effective_batch"]
         )
-        if (step + 1) % 100 != 0 and step + 1 != settings["train_steps"]:
+        if (
+            (step + 1) % hyperparameters.validate_every != 0
+            and step + 1 != settings["train_steps"]
+        ):
             continue
         metrics = evaluate(model, selection_records, device)
         if metrics["mse"] < best:
@@ -194,6 +202,7 @@ def train(dataset, output, settings):
     test = None if overfit_pairs else evaluate(model, partitions["test"], device)
     return dict(
         status="completed",
+        training_hyperparameters=asdict(hyperparameters),
         mode="overfit" if overfit_pairs else "train",
         selection_split=selection_split,
         best_selection_mse=best,

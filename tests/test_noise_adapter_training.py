@@ -133,3 +133,35 @@ def test_training_initializes_and_preserves_exported_embedding(dataset, tmp_path
     torch.save(dict(weight=weight + 1, bias=bias), export)
     with pytest.raises(ValueError, match="changed since planning"):
         train(dataset, output, config)
+
+
+def test_optimizer_options_and_validation_interval_are_applied(dataset, tmp_path):
+    import json
+
+    output = tmp_path / "configured"
+    result = train(
+        dataset, output,
+        settings(train_steps=5, learning_rate=3e-4, weight_decay=0.02, validate_every=2),
+    )
+    state = torch.load(output / "latest.pt", weights_only=False)
+    group = state["optimizer"]["param_groups"][0]
+    assert group["lr"] == 3e-4
+    assert group["weight_decay"] == 0.02
+    progress = [
+        json.loads(line) for line in (output / "training.jsonl").read_text().splitlines()
+    ]
+    assert [row["step"] for row in progress] == [2, 4, 5]
+    assert result["training_hyperparameters"]["validate_every"] == 2
+
+
+@pytest.mark.parametrize(
+    "change",
+    [dict(learning_rate=3e-4), dict(weight_decay=0.02), dict(validate_every=2)],
+)
+def test_resume_rejects_changed_optimizer_or_validation_settings(
+    dataset, tmp_path, change
+):
+    output = tmp_path / "resume"
+    train(dataset, output, settings())
+    with pytest.raises(ValueError, match="training settings changed"):
+        train(dataset, output, settings(**change))

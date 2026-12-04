@@ -289,3 +289,14 @@ Use `noiseicl.py prepare` for configurable task/demo/history/noise-seed counts,
 [scaled_collection.md](docs/scaled_collection.md) for DAS6 commands, actual-count
 checks and the 200M model specification. These are new campaigns, not measured
 improvements over the completed pilot.
+
+For the same-embedding model-size comparison, both `zerowam44m` and `zerowam200m`
+are exposed by `plan --adapter-preset`. See
+[adapter_comparison.md](docs/adapter_comparison.md) for counts, dataset checks and
+DAS6 overfit/full-training commands. Wait for running collection jobs to finish
+before syncing executable changes.
+
+Training plans also accept `--learning-rate` (default `1e-4`), `--weight-decay`
+(default `0.01`) and `--validate-every` (default `100` optimizer steps). Validation
+and training-state saves always run at the final step too. Use fresh training
+outputs when changing these settings.

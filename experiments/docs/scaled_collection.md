@@ -347,3 +347,8 @@ times. The usual dataset-quality command validates imported receipts/hashes too.
 A partial collection naturally fails the missing-pair checks until the remaining
 jobs complete. Do not mix the separate pilot and full datasets by manually copying
 files or editing source hashes.
+
+The smaller `zerowam44m` preset also reuses the same frozen patch embedding.
+It has 44,309,696 total / 43,716,800 trainable parameters (width 512, eight blocks,
+eight heads). See [adapter_comparison.md](adapter_comparison.md) for a controlled
+comparison with `zerowam200m` using the completed central dataset.

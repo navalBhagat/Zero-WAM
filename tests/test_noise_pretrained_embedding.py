@@ -11,15 +11,20 @@ from wan_va.noise_inversion.adapter import AdapterConfig, NoiseAdapter, load_ada
 from wan_va.noise_inversion.embedding import export_embedding, initialize_embedding
 
 
-def test_200m_preset_parameter_count_without_allocating_weights():
+@pytest.mark.parametrize(
+    "preset,total,trainable",
+    [
+        ("zerowam44m", 44309696, 43716800),
+        ("zerowam200m", 199986880, 199393984),
+    ],
+)
+def test_preset_parameter_counts_without_allocating_weights(preset, total, trainable):
+    from experiments.noiseicl.config import PRETRAINED_ADAPTER_PRESETS
+
     with torch.device("meta"):
-        model = NoiseAdapter(
-            AdapterConfig(
-                width=1024, layers=9, heads=16, embedding_width=3072, ffn_width=4352
-            )
-        )
-    assert sum(p.numel() for p in model.parameters()) == 199986880
-    assert sum(p.numel() for p in model.parameters() if p.requires_grad) == 199393984
+        model = NoiseAdapter(AdapterConfig(**PRETRAINED_ADAPTER_PRESETS[preset]))
+    assert sum(p.numel() for p in model.parameters()) == total
+    assert sum(p.numel() for p in model.parameters() if p.requires_grad) == trainable
 
 
 def test_frozen_patch_projection_survives_training_and_checkpoint_loading(tmp_path):

@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .config import Settings, STAGES
+from .config import PRETRAINED_ADAPTER_PRESETS, Settings, STAGES
 from wan_va.noise_inversion.dataset import index_contexts
 from .planning import plan
 from .reporting import quality_report, report
@@ -32,8 +32,18 @@ def main():
     )
     p.add_argument("--seeds-per-point", type=int, default=2)
     p.add_argument("--train-steps", type=int, default=5000)
+    p.add_argument("--learning-rate", type=float, default=Settings.learning_rate)
+    p.add_argument("--weight-decay", type=float, default=Settings.weight_decay)
     p.add_argument(
-        "--adapter-preset", choices=("baseline", "zerowam200m"), default="baseline"
+        "--validate-every",
+        type=int,
+        default=Settings.validate_every,
+        help="Validate and save training state every N optimizer steps; also at the final step",
+    )
+    p.add_argument(
+        "--adapter-preset",
+        choices=("baseline", *PRETRAINED_ADAPTER_PRESETS),
+        default="baseline",
     )
     p.add_argument("--patch-embedding", type=Path)
     p.add_argument("--architecture", choices=("vit", "mlp"), default="vit")
@@ -180,16 +190,16 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "plan":
-            large = args.adapter_preset == "zerowam200m"
-            if large and (args.stage != 5 or args.architecture != "vit"):
-                raise ValueError("zerowam200m is a stage-5 ViT training preset")
-            if large and not args.patch_embedding:
+            preset = PRETRAINED_ADAPTER_PRESETS.get(args.adapter_preset, {})
+            if preset and (args.stage != 5 or args.architecture != "vit"):
+                raise ValueError(f"{args.adapter_preset} is a stage-5 ViT training preset")
+            if preset and not args.patch_embedding:
                 raise ValueError(
-                    "zerowam200m requires --patch-embedding exported from Zero-WAM"
+                    f"{args.adapter_preset} requires --patch-embedding exported from Zero-WAM"
                 )
-            if args.patch_embedding and not large:
+            if args.patch_embedding and not preset:
                 raise ValueError(
-                    "--patch-embedding requires --adapter-preset zerowam200m"
+                    "--patch-embedding requires a pretrained Zero-WAM adapter preset"
                 )
             settings = Settings(
                 stage=args.stage,
@@ -205,13 +215,16 @@ def main():
                 collection_cache_mib=args.collection_cache_mib,
                 seeds_per_point=args.seeds_per_point,
                 train_steps=args.train_steps,
+                learning_rate=args.learning_rate,
+                weight_decay=args.weight_decay,
+                validate_every=args.validate_every,
                 effective_batch=args.batch,
                 architecture=args.architecture,
-                width=1024 if large else args.width,
-                layers=9 if large else args.layers,
-                heads=16 if large else args.heads,
-                embedding_width=3072 if large else 0,
-                ffn_width=4352 if large else 0,
+                width=preset.get("width", args.width),
+                layers=preset.get("layers", args.layers),
+                heads=preset.get("heads", args.heads),
+                embedding_width=preset.get("embedding_width", 0),
+                ffn_width=preset.get("ffn_width", 0),
                 patch_embedding=(
                     str(args.patch_embedding.resolve())
                     if args.patch_embedding

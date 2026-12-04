@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 
 from wan_va.noise_inversion.tasks import UNSEEN_TASKS
+from wan_va.noise_inversion.training_config import TrainingHyperparameters
 
 STAGES = {
     1: "smoke",
@@ -10,6 +11,16 @@ STAGES = {
     3: "benchmark",
     4: "collect",
     5: "train_evaluate",
+}
+
+
+PRETRAINED_ADAPTER_PRESETS = {
+    "zerowam44m": dict(
+        width=512, layers=8, heads=8, embedding_width=3072, ffn_width=2048
+    ),
+    "zerowam200m": dict(
+        width=1024, layers=9, heads=16, embedding_width=3072, ffn_width=4352
+    ),
 }
 
 
@@ -26,6 +37,9 @@ class Settings:
     points_per_trajectory: int = 10
     seeds_per_point: int = 2
     train_steps: int = 5000
+    learning_rate: float = TrainingHyperparameters.learning_rate
+    weight_decay: float = TrainingHyperparameters.weight_decay
+    validate_every: int = TrainingHyperparameters.validate_every
     effective_batch: int = 64
     architecture: str = "vit"
     width: int = 512
@@ -38,6 +52,9 @@ class Settings:
     patch_embedding: str | None = None
 
     def validate(self):
+        TrainingHyperparameters(
+            self.learning_rate, self.weight_decay, self.validate_every
+        ).validate()
         if self.stage not in STAGES or self.cluster not in ("das6", "snellius"):
             raise ValueError("Invalid stage or cluster")
         if (
