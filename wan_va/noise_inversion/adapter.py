@@ -163,8 +163,36 @@ class NoiseAdapter(nn.Module):
         return noise + residual.to(original_dtype)
 
 
-def load_adapter(path, device):
+def adapter_state(model):
+    if hasattr(model, "checkpoint_state"):
+        return model.checkpoint_state()
+    return model.state_dict()
+
+
+def restore_adapter(model, state):
+    if hasattr(model, "load_checkpoint_state"):
+        model.load_checkpoint_state(state)
+    else:
+        model.load_state_dict(state)
+
+
+def load_adapter(path, device, backbone=None, backbone_path=None):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    model = NoiseAdapter(AdapterConfig(**checkpoint["config"]))
-    model.load_state_dict(checkpoint["model"])
+    if checkpoint["config"].get("architecture") == "zerowam_lora":
+        from .lora import LoRAConfig, LoRANoiseRefiner
+
+        if backbone is not None:
+            from pathlib import Path
+
+            if backbone_path is None:
+                raise ValueError("Shared LoRA inference requires the server's model path")
+            root = Path(backbone_path).expanduser().resolve()
+            if (root / "transformer").is_dir():
+                root /= "transformer"
+            if root != Path(checkpoint["config"]["backbone"]).resolve():
+                raise ValueError("Refiner and student must use the same frozen checkpoint")
+        model = LoRANoiseRefiner(LoRAConfig(**checkpoint["config"]), backbone=backbone)
+    else:
+        model = NoiseAdapter(AdapterConfig(**checkpoint["config"]))
+    restore_adapter(model, checkpoint["model"])
     return model.to(device).eval()

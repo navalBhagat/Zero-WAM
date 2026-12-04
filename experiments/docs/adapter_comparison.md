@@ -5,6 +5,10 @@ learn a shared reduction to their internal width. They use the same context
 pooling, modality/position information, residual-noise loss and frozen backbone.
 They do not require new collection or changed splits.
 
+For the third branch that also reuses pretrained transformer blocks, see
+[LoRA refiner](lora_refiner.md). It retains width 3072 and full context tokens,
+so that comparison changes both initialization and context processing.
+
 | Preset | Width | Blocks | Heads | SwiGLU hidden width | Total parameters | Trainable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `zerowam44m` | 512 | 8 | 8 | 2048 | 44,309,696 | 43,716,800 |

@@ -52,7 +52,10 @@ class OnlineSession:
         if self.method == "learned":
             from .adapter import load_adapter
 
-            self.adapter = load_adapter(self.settings["adapter"], server.device)
+            self.adapter = load_adapter(
+                self.settings["adapter"], server.device, server.transformer,
+                getattr(server.job_config, "model_path", None),
+            )
         self.build_context(self.method == "icl")
 
     def build_context(self, use_demo):

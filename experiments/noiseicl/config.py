@@ -50,6 +50,10 @@ class Settings:
     embedding_width: int = 0
     ffn_width: int = 0
     patch_embedding: str | None = None
+    lora_backbone: str | None = None
+    lora_rank: int = 16
+    lora_alpha: float = 16.0
+    gradient_checkpointing: bool = True
 
     def validate(self):
         TrainingHyperparameters(
@@ -74,10 +78,24 @@ class Settings:
             raise ValueError("Seeds must be nonnegative")
         if (
             min(self.width, self.layers, self.heads) < 1
-            or self.architecture not in ("vit", "mlp")
+            or self.architecture not in ("vit", "mlp", "zerowam_lora")
             or self.width % self.heads
         ):
             raise ValueError("Invalid adapter architecture")
+        if self.architecture == "zerowam_lora":
+            import math
+
+            if self.stage != 5 or not self.lora_backbone or self.patch_embedding:
+                raise ValueError(
+                    "LoRA is stage-5 training with --lora-backbone, without --patch-embedding"
+                )
+            if (
+                self.lora_rank < 1 or not math.isfinite(self.lora_alpha)
+                or self.lora_alpha <= 0
+            ):
+                raise ValueError("LoRA rank and alpha must be positive")
+        elif self.lora_backbone:
+            raise ValueError("--lora-backbone requires --adapter-preset zerowam-lora")
         if self.embedding_width < 0 or self.ffn_width < 0:
             raise ValueError("Embedding and feedforward widths cannot be negative")
         if bool(self.embedding_width) != bool(self.patch_embedding):

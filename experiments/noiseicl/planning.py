@@ -150,6 +150,12 @@ def plan(directory, settings, contexts=None, dataset=None):
         jobs = training_jobs(settings, dataset)
 
     settings_dict = settings.to_dict()
+    if settings.lora_backbone:
+        from wan_va.noise_inversion.lora import describe_backbone
+
+        print("Pinning frozen LoRA backbone files...", flush=True)
+        path, hashes = describe_backbone(settings.lora_backbone)
+        settings_dict.update(lora_backbone=path, lora_backbone_hashes=hashes)
     if settings.patch_embedding:
         from wan_va.noise_inversion.records import file_sha256
 

@@ -300,3 +300,8 @@ Training plans also accept `--learning-rate` (default `1e-4`), `--weight-decay`
 (default `0.01`) and `--validate-every` (default `100` optimizer steps). Validation
 and training-state saves always run at the final step too. Use fresh training
 outputs when changing these settings.
+
+A third preset, `zerowam-lora`, reuses the full pretrained transformer with
+rank-16 video-attention updates and a small noise output head. It consumes the
+same collected pairs and grouped splits. See [LoRA refiner](docs/lora_refiner.md)
+for the architecture, DAS6 pilot command, checkpoint requirements and limitations.

@@ -8,7 +8,7 @@ import random
 
 import torch
 
-from .adapter import AdapterConfig, NoiseAdapter
+from .adapter import AdapterConfig, NoiseAdapter, adapter_state, restore_adapter
 from .dataset import SPLITS, load_example, load_examples as examples
 from .training_config import TrainingHyperparameters
 
@@ -77,7 +77,7 @@ def run_training_step(model, optimizer, records, device, batch_size):
 def save_training_state(path, model, optimizer, step, best, signature):
     state = dict(
         config=asdict(model.config),
-        model=model.state_dict(),
+        model=adapter_state(model),
         optimizer=optimizer.state_dict(),
         step=step,
         best=best,
@@ -97,13 +97,14 @@ def restore_training_state(path, model, optimizer, signature, device):
     if not path.exists():
         return 0, float("inf")
     state = torch.load(path, map_location=device, weights_only=False)
-    if state.get("signature") != signature or asdict(
-        AdapterConfig(**state["config"])
-    ) != asdict(model.config):
+    saved_config = state["config"]
+    if saved_config.get("architecture") != "zerowam_lora":
+        saved_config = asdict(AdapterConfig(**saved_config))
+    if state.get("signature") != signature or saved_config != asdict(model.config):
         raise ValueError(
             "Checkpoint architecture, dataset, or training settings changed; use a new output directory"
         )
-    model.load_state_dict(state["model"])
+    restore_adapter(model, state["model"])
     optimizer.load_state_dict(state["optimizer"])
     random.setstate(state["random_state"])
     torch.set_rng_state(state["torch_rng"].cpu())
@@ -148,8 +149,20 @@ def train(dataset, output, settings):
         embedding_width=settings.get("embedding_width", 0),
         ffn_width=settings.get("ffn_width", 0),
     )
-    model = NoiseAdapter(config).to(device)
-    if config.embedding_width:
+    if settings["architecture"] == "zerowam_lora":
+        from .lora import LoRAConfig, LoRANoiseRefiner
+
+        config = LoRAConfig(
+            backbone=settings["lora_backbone"],
+            backbone_hashes=settings["lora_backbone_hashes"],
+            rank=settings.get("lora_rank", 16),
+            alpha=settings.get("lora_alpha", 16.0),
+            gradient_checkpointing=settings.get("gradient_checkpointing", True),
+        )
+        model = LoRANoiseRefiner(config).to(device)
+    else:
+        model = NoiseAdapter(config).to(device)
+    if getattr(config, "embedding_width", 0):
         from .embedding import initialize_embedding
         from .records import file_sha256
 
@@ -179,7 +192,7 @@ def train(dataset, output, settings):
             best = metrics["mse"]
             temporary = output / "adapter.tmp"
             torch.save(
-                dict(config=asdict(config), model=model.state_dict(), step=step + 1),
+                dict(config=asdict(config), model=adapter_state(model), step=step + 1),
                 temporary,
             )
             temporary.replace(output / "adapter.pt")
@@ -197,7 +210,7 @@ def train(dataset, output, settings):
         )
 
     saved = torch.load(output / "adapter.pt", map_location=device, weights_only=True)
-    model.load_state_dict(saved["model"])
+    restore_adapter(model, saved["model"])
     # Overfit diagnostics measure memorization, without opening the test tensors.
     test = None if overfit_pairs else evaluate(model, partitions["test"], device)
     return dict(

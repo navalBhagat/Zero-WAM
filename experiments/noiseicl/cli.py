@@ -42,10 +42,20 @@ def main():
     )
     p.add_argument(
         "--adapter-preset",
-        choices=("baseline", *PRETRAINED_ADAPTER_PRESETS),
+        choices=("baseline", "zerowam-lora", *PRETRAINED_ADAPTER_PRESETS),
         default="baseline",
     )
     p.add_argument("--patch-embedding", type=Path)
+    p.add_argument(
+        "--lora-backbone", type=Path,
+        help="Full local Zero-WAM checkpoint, or its transformer directory",
+    )
+    p.add_argument("--lora-rank", type=int, default=16)
+    p.add_argument("--lora-alpha", type=float, default=16.0)
+    p.add_argument(
+        "--gradient-checkpointing",
+        action=argparse.BooleanOptionalAction, default=True,
+    )
     p.add_argument("--architecture", choices=("vit", "mlp"), default="vit")
     p.add_argument("--width", type=int, default=512)
     p.add_argument("--layers", type=int, default=8)
@@ -190,6 +200,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "plan":
+            if args.adapter_preset == "zerowam-lora" and args.architecture != "vit":
+                raise ValueError("LoRA reuses the pretrained transformer; omit --architecture mlp")
             preset = PRETRAINED_ADAPTER_PRESETS.get(args.adapter_preset, {})
             if preset and (args.stage != 5 or args.architecture != "vit"):
                 raise ValueError(f"{args.adapter_preset} is a stage-5 ViT training preset")
@@ -219,7 +231,16 @@ def main():
                 weight_decay=args.weight_decay,
                 validate_every=args.validate_every,
                 effective_batch=args.batch,
-                architecture=args.architecture,
+                architecture=(
+                    "zerowam_lora"
+                    if args.adapter_preset == "zerowam-lora" else args.architecture
+                ),
+                lora_backbone=(
+                    str(args.lora_backbone.resolve()) if args.lora_backbone else None
+                ),
+                lora_rank=args.lora_rank,
+                lora_alpha=args.lora_alpha,
+                gradient_checkpointing=args.gradient_checkpointing,
                 width=preset.get("width", args.width),
                 layers=preset.get("layers", args.layers),
                 heads=preset.get("heads", args.heads),
