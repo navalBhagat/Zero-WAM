@@ -21,6 +21,7 @@ def plan_diagnostics(
     repeats=3,
     seed=1234,
     previews_per_task=1,
+    split="val",
 ):
     if (
         cluster not in ("das6", "snellius")
@@ -42,7 +43,7 @@ def plan_diagnostics(
             "Fix dataset quality before diagnostics: "
             + "; ".join(quality["errors"][:5])
         )
-    cases, inputs = prepare_cases(dataset, checkpoint, repeats, seed)
+    cases, inputs = prepare_cases(dataset, checkpoint, repeats, seed, split)
     replay_ids = replay_sample(cases, contexts_per_task, seed)
     tasks = defaultdict(list)
     for case in cases:
@@ -79,6 +80,8 @@ def plan_diagnostics(
         checkpoint=str(checkpoint),
         cases=cases,
         inputs=inputs,
+        split=split,
+        noise_source="saved collection noise; seed controls case selection and swaps only",
         repeats=repeats,
         seed=seed,
         replay_ids=replay_ids,
@@ -126,14 +129,17 @@ def diagnostic_report(directory):
             )
         )
     summary = dict(
-        split="val",
+        split=manifest["diagnostics"].get("split", "val"),
         jobs=jobs,
-        planned_validation_pairs=len(manifest["diagnostics"]["cases"]),
+        planned_pairs=len(manifest["diagnostics"]["cases"]),
         planned_replay_pairs=len(manifest["diagnostics"]["replay_ids"]),
         completed_replay_pairs=len(completed),
         adapter={key: value for key, value in adapter.items() if key != "rows"},
         replay=summarize_replays(completed),
     )
+    # Retain the existing validation-report field for downstream readers.
+    if summary["split"] == "val":
+        summary["planned_validation_pairs"] = summary["planned_pairs"]
     if adapter:
         write_csv(directory / "noise_pairs.csv", adapter["rows"])
         write_csv(directory / "noise_tasks.csv", adapter["tasks"])

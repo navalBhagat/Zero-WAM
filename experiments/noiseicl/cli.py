@@ -88,6 +88,10 @@ def main():
         nargs="+",
         help="Combine existing campaign report CSVs into --directory",
     )
+    comparison = commands.add_parser("compare-training", help="Plot saved validation and test noise MSE on CPU")
+    comparison.add_argument("--campaigns", type=Path, nargs="+", required=True)
+    comparison.add_argument("--labels", nargs="+")
+    comparison.add_argument("--directory", type=Path, required=True)
     q = commands.add_parser(
         "quality",
         help="Audit pair tensors, split separation, and reconstruction errors on CPU",
@@ -115,8 +119,9 @@ def main():
     )
     split.add_argument("--seed", type=int, default=1234)
     diagnostics = commands.add_parser(
-        "diagnose", help="Plan validation accuracy, demo swaps, and frozen-model replay"
+        "diagnose", help="Plan held-out accuracy, demo swaps, and frozen-model replay"
     )
+    diagnostics.add_argument("--split", choices=("val", "test"), default="val")
     diagnostics.add_argument("--dataset", type=Path, required=True)
     diagnostics.add_argument("--checkpoint", type=Path, required=True)
     diagnostics.add_argument("--directory", type=Path, required=True)
@@ -145,6 +150,7 @@ def main():
     rollout = commands.add_parser(
         "rollouts", help="Plan matched live seen-task evaluation; no retraining"
     )
+    rollout.add_argument("--split", choices=("val", "test"), default="val")
     rollout.add_argument("--dataset", type=Path, required=True)
     rollout.add_argument("--checkpoint", type=Path, required=True)
     rollout.add_argument("--directory", type=Path, required=True)
@@ -281,6 +287,10 @@ def main():
             print(
                 f"Indexed {len(rows)} grouped history points; split assignment precedes Gaussian seeds."
             )
+        elif args.command == "compare-training":
+            from .training_comparison import compare_training
+
+            print(json.dumps(compare_training(args.campaigns, args.directory, args.labels), indent=2))
         elif args.command == "report":
             print(
                 json.dumps(report(args.directory, args.plots, args.campaigns), indent=2)
@@ -358,6 +368,7 @@ def main():
                 args.seed,
                 args.scale,
                 args.hours,
+                split=args.split,
             )
             print(
                 f"Planned {len(manifest['jobs'])} matched rollout jobs, four methods each. No submission."
@@ -379,7 +390,7 @@ def main():
             from .diagnostics import plan_diagnostics
 
             print(
-                "Freezing validation cases, demo swaps, and input hashes...", flush=True
+                f"Freezing {args.split} cases, demo swaps, and input hashes...", flush=True
             )
             manifest = plan_diagnostics(
                 args.directory,
@@ -391,10 +402,11 @@ def main():
                 args.repeats,
                 args.seed,
                 args.previews_per_task,
+                split=args.split,
             )
             spec = manifest["diagnostics"]
             print(
-                f"Planned {len(spec['cases'])} validation pairs, {len(spec['replay_ids'])} replay pairs, "
+                f"Planned {len(spec['cases'])} {args.split} pairs, {len(spec['replay_ids'])} replay pairs, "
                 f"{len(manifest['jobs'])} jobs. No submission."
             )
         elif args.command == "resplit":

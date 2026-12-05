@@ -1,4 +1,4 @@
-"""Plan a matched live pilot using a fixed adapter and validation human demos."""
+"""Plan a matched live pilot using a fixed adapter and held-out human demos."""
 
 import math
 from pathlib import Path
@@ -20,7 +20,10 @@ def plan_rollouts(
     seed=1234,
     scale=0.25,
     hours=3,
+    split="val",
 ):
+    if split not in ("val", "test"):
+        raise ValueError("Rollout split must be val or test")
     settings = Settings(
         stage=5,
         cluster=cluster,
@@ -39,17 +42,21 @@ def plan_rollouts(
         raise FileExistsError("Choose a fresh rollout directory")
     demos, known_scenes = {}, {}
     tasks = set()
-    for _, context in load_examples(dataset):
+    collected_noise_seeds = set()
+    for record, context in load_examples(dataset):
+        collected_noise_seeds.add(int(record["seed"]))
         task = context["task"]
         tasks.add(task)
         if context.get("simulator_seed") is not None:
             known_scenes.setdefault(task, set()).add(int(context["simulator_seed"]))
-        if context["split"] == "val":
+        if context["split"] == split:
             demos.setdefault(task, set()).add(
                 str(Path(context["demo_latent"]).resolve())
             )
+    if seed in collected_noise_seeds:
+        raise ValueError("Requested sampling seed overlaps collected noise seeds")
     if not tasks or tasks != set(demos):
-        raise ValueError("Every seen task needs a validation human demo")
+        raise ValueError("Every seen task needs a human demo in the selected split")
     scenes_requested = range(scene_start, scene_start + scenes)
     if any(set(scenes_requested) & values for values in known_scenes.values()):
         raise ValueError("Requested rollout seeds overlap known dataset scenes")
@@ -84,6 +91,12 @@ def plan_rollouts(
         schema_version=1,
         stage="rollouts",
         settings=settings.to_dict(),
+        split=split,
+        seed_audit=dict(
+            sampling_seed=seed,
+            collected_noise_seed_count=len(collected_noise_seeds),
+            noise_seed_overlap=False,
+        ),
         adapter=str(checkpoint),
         correction_scale=scale,
         inputs=inputs,

@@ -227,9 +227,10 @@ class FakeReplayServer:
         self.cache.append("dirty prediction")
 
 
+@pytest.mark.parametrize("include_same_demo", [False, True])
 @pytest.mark.parametrize("chunk", [0, 1])
 def test_replay_holds_history_noise_fixed_and_gates_on_oracle(
-    tmp_path, monkeypatch, chunk
+    tmp_path, monkeypatch, chunk, include_same_demo
 ):
     monkeypatch.setitem(
         sys.modules,
@@ -270,7 +271,10 @@ def test_replay_holds_history_noise_fixed_and_gates_on_oracle(
         pair,
     )
     predictions = tmp_path / "predictions.pt"
-    torch.save(dict(learned=original + 2, wrong_demo=original + 1), predictions)
+    predicted = dict(learned=original + 2, wrong_demo=original + 1)
+    if include_same_demo:
+        predicted["same_demo"] = original + 1.5
+    torch.save(predicted, predictions)
     record = dict(
         pair=str(pair),
         seed=11,
@@ -302,11 +306,14 @@ def test_replay_holds_history_noise_fixed_and_gates_on_oracle(
     result = replay_pair(server, request)["replay"]
     assert result["metrics"]["oracle"]["mse"] == 0
     assert result["metrics"]["learned"]["mse"] < result["metrics"]["gaussian"]["mse"]
-    assert server.calls == [(chunk, 2 * chunk)] * 4
+    method_count = 5 if include_same_demo else 4
+    assert server.calls == [(chunk, 2 * chunk)] * method_count
     assert replay_pair(server, request)["replay"] == result
-    assert len(server.calls) == 4
+    assert len(server.calls) == method_count
     summary = summarize_replays([result])
     assert summary["macro"]["learned"]["mse"] == 1
+    if include_same_demo:
+        assert summary["macro"]["same_demo"]["mse"] == pytest.approx(2.25)
     sweep_request = dict(
         request,
         output=str(tmp_path / "sweep"),
@@ -560,3 +567,52 @@ def test_live_pilot_freezes_checkpoint_validation_demos_and_four_methods(
     checkpoint.write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
         verify_inputs(result["inputs"])
+
+
+def test_test_split_swaps_never_use_validation_demos(collection):
+    root, checkpoint = collection
+    # Give each task a second independent test demo without touching val demos.
+    contexts = list((root / "contexts").glob("*.json"))
+    for path in contexts:
+        context = read_json(path)
+        if context["split"] == "train":
+            context["split"] = "test"
+            save_json(path, context)
+    for path in root.glob("pairs/*/record.json"):
+        record = read_json(path)
+        record["context_sha256"] = file_sha256(record["context"])
+        save_json(path, record)
+    cases, _ = prepare_cases(root, checkpoint, split="test")
+    assert len(cases) == 16
+    test_demos = {
+        read_json(path)["demo_latent"] for path in contexts
+        if read_json(path)["split"] == "test"
+    }
+    for case in cases:
+        assert read_json(case["context"])["split"] == "test"
+        assert all(path in test_demos for swap in case["swaps"] for path in swap.values())
+    with pytest.raises(ValueError, match="val or test"):
+        prepare_cases(root, checkpoint, split="train")
+
+
+def test_live_test_demos_and_fresh_noise_audit(collection, tmp_path):
+    from experiments.noiseicl.rollouts import plan_rollouts
+
+    root, checkpoint = collection
+    with pytest.raises(ValueError, match="overlaps collected"):
+        plan_rollouts(tmp_path / "overlap", root, checkpoint, seed=11, split="test")
+    assert not (tmp_path / "overlap").exists()
+    with patch("experiments.noiseicl.rollouts.snapshot", return_value="source"):
+        manifest = plan_rollouts(tmp_path / "live", root, checkpoint, seed=9876, split="test")
+    assert manifest["split"] == "test"
+    assert manifest["seed_audit"]["noise_seed_overlap"] is False
+    assert all("test_3.pt" in job["demo_latent"] for job in manifest["jobs"])
+
+
+def test_strength_tuning_rejects_test_campaign(tmp_path):
+    from experiments.noiseicl.inspection import plan_strength_sweep
+
+    source = tmp_path / "test_diagnostics"
+    save_json(source / "manifest.json", dict(stage="diagnostics", diagnostics=dict(split="test")))
+    with pytest.raises(ValueError, match="never test"):
+        plan_strength_sweep(tmp_path / "sweep", source)

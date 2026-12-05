@@ -64,6 +64,8 @@ def plan_strength_sweep(directory, source, scales=(0.0, 0.25, 0.5, 1.0), hours=3
     original = read_json(source / "manifest.json", {})
     if original.get("stage") != "diagnostics":
         raise ValueError("Strength sweep requires a completed diagnose campaign")
+    if original["diagnostics"].get("split", "val") != "val":
+        raise ValueError("Strength tuning requires validation diagnostics, never test")
     if directory.exists():
         raise FileExistsError("Choose a fresh sweep directory")
     if hours <= 0 or hours * 60 != round(hours * 60):

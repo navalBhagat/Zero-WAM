@@ -1,4 +1,4 @@
-"""Validation-only noise accuracy and controlled human-demonstration swaps."""
+"""Held-out noise accuracy and controlled human-demonstration swaps."""
 
 from collections import defaultdict
 from pathlib import Path
@@ -19,19 +19,21 @@ def verify_inputs(inputs: dict) -> None:
             raise ValueError(f"Diagnostic input changed since planning: {path}")
 
 
-def prepare_cases(dataset, checkpoint, repeats=3, seed=1234):
-    """Freeze validation pairs and swaps. Never load training/test tensors."""
+def prepare_cases(dataset, checkpoint, repeats=3, seed=1234, split="val"):
+    """Freeze pairs and swaps from one held-out split."""
+    if split not in ("val", "test"):
+        raise ValueError("Diagnostics split must be val or test")
     rows = [
         (record, context)
         for record, context in load_examples(dataset)
-        if context["split"] == "val"
+        if context["split"] == split
     ]
     pools = defaultdict(set)
     for _, context in rows:
         pools[context["task"]].add(context["demo_latent"])
     if len(pools) < 2 or any(len(pool) < 2 for pool in pools.values()):
         raise ValueError(
-            "Demo swaps need at least two tasks and two validation demos per task"
+            "Demo swaps need at least two tasks and two demos per task in the selected split"
         )
     if repeats < 1:
         raise ValueError("Demo-swap repeats must be positive")
@@ -181,7 +183,7 @@ def prediction_record(directory, case, checkpoint_hash):
 @torch.no_grad()
 def run_adapter_diagnostics(spec, output):
     output = Path(output)
-    print("Verifying frozen validation inputs and checkpoint...", flush=True)
+    print("Verifying frozen diagnostic inputs and checkpoint...", flush=True)
     verify_inputs(spec["inputs"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = load_adapter(spec["checkpoint"], device)
@@ -228,8 +230,9 @@ def run_adapter_diagnostics(spec, output):
                     zero_residual_mse=baseline,
                 )
             )
-            if condition == "different_task" and repeat == 0:
-                predictions["wrong_demo"] = predicted.cpu()
+            if repeat == 0 and condition in ("same_task", "different_task"):
+                name = "same_demo" if condition == "same_task" else "wrong_demo"
+                predictions[name] = predicted.cpu()
         directory = output / "cases" / case["id"]
         saved = dict(
             case_signature=stable_id(case), checkpoint_sha256=checkpoint_hash, rows=rows
@@ -242,10 +245,10 @@ def run_adapter_diagnostics(spec, output):
             )
         save_json(directory / "record.json", saved)
         all_rows.extend(rows)
-        print(f"Adapter validation: {index}/{len(spec['cases'])} pairs", flush=True)
+        print(f"Adapter diagnostics: {index}/{len(spec['cases'])} pairs", flush=True)
     summary = dict(
         status="completed",
-        split="val",
+        split=spec.get("split", "val"),
         pairs=len(spec["cases"]),
         repeats=spec["repeats"],
         **summarize_noise(all_rows),

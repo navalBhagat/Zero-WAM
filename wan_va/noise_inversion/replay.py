@@ -91,7 +91,9 @@ def replay_pair(server, request):
     noises = dict(
         oracle=tensors["recovered"], gaussian=tensors["original"], **predictions
     )
-    if set(predictions) != {"learned", "wrong_demo"}:
+    required = {"learned", "wrong_demo"}
+    allowed = required | {"same_demo"}
+    if not required <= set(predictions) or set(predictions) - allowed:
         raise ValueError(
             "Replay requires saved correct-demo and wrong-demo predictions"
         )
@@ -174,7 +176,10 @@ def summarize_replays(results):
     rows = []
     for task, cases in sorted(tasks.items()):
         baseline = statistics.mean(case["metrics"]["gaussian"]["mse"] for case in cases)
-        for method in METHODS:
+        methods = list(METHODS)
+        if all("same_demo" in case["metrics"] for case in cases):
+            methods.append("same_demo")
+        for method in methods:
             mse = statistics.mean(case["metrics"][method]["mse"] for case in cases)
             rows.append(
                 dict(
@@ -206,7 +211,7 @@ def summarize_replays(results):
                     row["relative_error"] for row in rows if row["method"] == method
                 ),
             )
-            for method in METHODS
+            for method in sorted({row["method"] for row in rows})
         }
         if rows
         else {}

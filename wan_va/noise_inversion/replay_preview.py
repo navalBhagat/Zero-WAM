@@ -18,6 +18,10 @@ def write_preview(server, videos, path):
     if videos["teacher"].shape[-1] % 3:
         raise ValueError("Preview expects three equally sized camera views")
 
+    labels = tuple(label for label in LABELS if label in videos)
+    if "same_demo" in videos:
+        labels += ("same_demo",)
+
     def decode_views(_):
         vae = server.vae
         original_device = next(vae.parameters()).device
@@ -27,7 +31,7 @@ def write_preview(server, videos, path):
             parameter = next(vae.parameters())
             mean = parameter.new_tensor(vae.config.latents_mean).view(1, 48, 1, 1, 1)
             std = parameter.new_tensor(vae.config.latents_std).view(1, 48, 1, 1, 1)
-            for label in LABELS:
+            for label in labels:
                 views = videos[label].chunk(3, dim=-1)
                 for camera, view in enumerate(views):
                     latent = view.to(device=server.device, dtype=parameter.dtype)
@@ -45,7 +49,7 @@ def write_preview(server, videos, path):
     frames = []
     for index in range(len(decoded["teacher", 0])):
         rows = [
-            np.concatenate([decoded[label, camera][index] for label in LABELS], axis=1)
+            np.concatenate([decoded[label, camera][index] for label in labels], axis=1)
             for camera in range(3)
         ]
         grid = np.concatenate(rows, axis=0)
