@@ -616,3 +616,40 @@ def test_strength_tuning_rejects_test_campaign(tmp_path):
     save_json(source / "manifest.json", dict(stage="diagnostics", diagnostics=dict(split="test")))
     with pytest.raises(ValueError, match="never test"):
         plan_strength_sweep(tmp_path / "sweep", source)
+
+
+def test_direct_validation_strength_has_no_source_replay_dependency(collection, tmp_path):
+    from experiments.noiseicl.strength import plan_validation_strength
+    from experiments.noiseicl.inspection import strength_report
+
+    dataset, checkpoint = collection
+    training = tmp_path / "training"
+    save_json(training / "manifest.json", dict(
+        settings=dict(cluster="das6"),
+        jobs=[dict(name="train", kind="train", dataset=str(dataset))],
+    ))
+    save_json(training / "jobs/train/summary.json", dict(status="completed", selection_split="val"))
+    (training / "jobs/train/adapter.pt").write_bytes(checkpoint.read_bytes())
+    output = tmp_path / "direct"
+    with patch("experiments.noiseicl.diagnostics.snapshot", return_value="source"):
+        manifest = plan_validation_strength(output, training)
+    assert manifest["stage"] == "strength_sweep"
+    spec = manifest["diagnostics"]
+    assert spec["split"] == "val"
+    assert spec["scales"] == [0, 0.25, 0.5, 1]
+    assert not spec["preview_ids"]
+    assert not spec["reference_metrics"]
+    assert "source_diagnostics" not in spec
+    assert manifest["jobs"][0]["kind"] == "adapter_diagnostics"
+    assert all(j["depends_on"] == "adapter_diagnostics" for j in manifest["jobs"][1:])
+    assert all(read_json(c["context"])["split"] == "val" for c in spec["cases"])
+    report = strength_report(output)
+    assert report["completed_pairs"] == 0
+    assert report["source_diagnostics"] is None
+
+
+def test_direct_strength_rejects_bad_scales_before_writing(collection, tmp_path):
+    dataset, checkpoint = collection
+    with pytest.raises(ValueError, match="Include scales"):
+        plan_diagnostics(tmp_path / "invalid", dataset, checkpoint, strength_scales=[0.25, 1])
+    assert not (tmp_path / "invalid").exists()

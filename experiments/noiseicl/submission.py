@@ -26,6 +26,7 @@ def active(identifier):
 def submit_array(directory, manifest, limit, retry, max_concurrent):
     """Persist an immutable task map so retries cannot change queued array tasks."""
     selected = []
+    dependencies = set()
     for job in manifest["jobs"]:
         if len(selected) >= limit:
             break
@@ -48,7 +49,11 @@ def submit_array(directory, manifest, limit, retry, max_concurrent):
         if job.get("depends_on"):
             parent_summary = directory / "jobs" / job["depends_on"] / "summary.json"
             if read_json(parent_summary, {}).get("status") != "completed":
-                raise ValueError("Complete dependency jobs before array submission")
+                parent = next(j for j in manifest["jobs"] if j["name"] == job["depends_on"])
+                submitted = [a["job_id"] for a in parent["submissions"] if a.get("job_id")]
+                if not submitted:
+                    raise ValueError("Submit dependency jobs before array submission")
+                dependencies.add(submitted[-1])
         selected.append(job)
     if not selected:
         return []
@@ -68,6 +73,8 @@ def submit_array(directory, manifest, limit, retry, max_concurrent):
         "--job-name=noiseicl_array",
         str(ROOT / "experiments/jobs" / settings["cluster"] / "noiseicl.sbatch"),
     ]
+    if dependencies:
+        command.insert(-1, "--dependency=afterok:" + ":".join(sorted(dependencies)))
     environment = {
         key: value
         for key, value in os.environ.items()

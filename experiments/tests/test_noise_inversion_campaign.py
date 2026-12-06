@@ -215,3 +215,27 @@ def test_replay_array_can_follow_a_completed_adapter_dependency(tmp_path):
         assert submit(directory, limit=5, max_concurrent=2) == ["456_0"]
     mapping = Path(sbatch.call_args.kwargs["env"]["NOISE_ARRAY_MAP"])
     assert json.loads(mapping.read_text()) == ["replay_task"]
+
+
+def test_direct_strength_submits_adapter_then_dependent_throttled_array(tmp_path):
+    from experiments.noiseicl.strength import submit_validation_strength
+
+    directory = tmp_path / "direct"
+    save_json(directory / "manifest.json", dict(
+        source_digest="digest", settings=dict(cluster="das6", hours=3),
+        jobs=[dict(name="adapter_diagnostics", submissions=[])] + [
+            dict(name=f"sweep_{task}", depends_on="adapter_diagnostics", submissions=[])
+            for task in ("one", "two")
+        ],
+    ))
+    with patch("experiments.noiseicl.submission.fingerprint", return_value=("digest", {})), patch(
+        "experiments.noiseicl.submission.subprocess.check_output", side_effect=["123", "456"]
+    ) as sbatch:
+        result = submit_validation_strength(directory, max_concurrent=2)
+    assert result == dict(adapter=["123"], sweeps=["456_0", "456_1"])
+    command = sbatch.call_args_list[1].args[0]
+    assert command.index("--dependency=afterok:123") < len(command) - 1
+    assert command[-1].endswith("noiseicl.sbatch")
+    assert "--array=0-1%2" in sbatch.call_args_list[1].args[0]
+    mapping = Path(sbatch.call_args_list[1].kwargs["env"]["NOISE_ARRAY_MAP"])
+    assert json.loads(mapping.read_text()) == ["sweep_one", "sweep_two"]

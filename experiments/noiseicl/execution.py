@@ -289,7 +289,7 @@ def run_replay_job(campaign, spec, job, client):
         if "scales" in spec:
             request.update(
                 scales=spec["scales"],
-                reference_metrics=spec["reference_metrics"][pair_id],
+                reference_metrics=spec.get("reference_metrics", {}).get(pair_id, {}),
             )
         result = guarded_call(f"replay {pair_id}", client.infer, request)["replay"]
         outcomes.append(result)

@@ -214,3 +214,41 @@ Four hours is a starting retry budget, not a guarantee of oracle completion.
 
 After retries finish, regenerate `report --plots` for both campaigns. Check
 `success.csv` for five valid matched scenes per task before adding another five.
+
+## Direct validation strength sweep (200M)
+
+This supersedes the separate validation replay followed by a sweep. After syncing
+`cli.py`, `diagnostics.py`, `execution.py`, `inspection.py`, `submission.py`, and
+`strength.py` under `experiments/noiseicl/`, run on DAS6:
+
+```bash
+python experiments/scripts/noiseicl.py validation-strength \
+  --training experiments/stages/11_full_compare/200m \
+  --directory experiments/stages/16_val_strength/200m \
+  --contexts-per-task 5 --seed 7654321 \
+  --scales 0 0.25 0.5 1 --hours 3 \
+  --submit --max-concurrent 2
+```
+
+Use a fresh destination. The command finds the training dataset and selected
+checkpoint from the training campaign, freezes validation-only cases, and submits
+one adapter job followed by a dependent per-task GPU array. No manual second
+submission is needed. It computes noise predictions with one swap of each type
+for diagnostics; video generation evaluates only the declared strengths and the
+inversion oracle. No previews or separate source replays are generated. Each
+case's oracle still checks the saved reconstruction error. The old source-based
+`sweep-strength` command remains available for existing completed diagnostics.
+
+If the adapter job fails, its `afterok` array will not run: inspect logs before
+retrying and reconcile pending dependency jobs. If any submission fails, retain
+the directory and inspect the manifest rather than rerunning the planning command.
+After successful completion, run:
+
+```bash
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/16_val_strength/200m
+```
+
+Read `completed_pairs` versus `planned_pairs`, then `macro_mse` in `analysis.json`.
+Compare `strength_tasks.csv` and `strength_pairs.csv` for per-task and paired
+results. Reporting does not automatically make strength plots.

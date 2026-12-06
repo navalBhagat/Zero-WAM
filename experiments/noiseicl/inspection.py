@@ -140,7 +140,8 @@ def strength_report(directory):
     summary.update(
         planned_pairs=len(manifest["diagnostics"]["replay_ids"]),
         completed_pairs=len(results),
-        source_diagnostics=manifest["diagnostics"]["source_diagnostics"],
+        source_diagnostics=manifest["diagnostics"].get("source_diagnostics"),
+        split=manifest["diagnostics"].get("split", "val"),
     )
     write_csv(directory / "strength_tasks.csv", summary["tasks"])
     write_csv(directory / "strength_pairs.csv", summary.pop("pairs"))

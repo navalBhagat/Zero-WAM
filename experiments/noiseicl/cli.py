@@ -147,6 +147,17 @@ def main():
     sweep.add_argument("--directory", type=Path, required=True)
     sweep.add_argument("--scales", type=float, nargs="+", default=[0.0, 0.25, 0.5, 1.0])
     sweep.add_argument("--hours", type=float, default=3)
+    direct = commands.add_parser(
+        "validation-strength", help="Plan a direct validation sweep; optionally submit all dependencies"
+    )
+    direct.add_argument("--training", type=Path, required=True)
+    direct.add_argument("--directory", type=Path, required=True)
+    direct.add_argument("--contexts-per-task", type=int, default=5)
+    direct.add_argument("--seed", type=int, default=7654321)
+    direct.add_argument("--scales", type=float, nargs="+", default=[0, 0.25, 0.5, 1])
+    direct.add_argument("--hours", type=float, default=3)
+    direct.add_argument("--submit", action="store_true")
+    direct.add_argument("--max-concurrent", type=int, default=2)
     rollout = commands.add_parser(
         "rollouts", help="Plan matched live seen-task evaluation; no retraining"
     )
@@ -389,6 +400,20 @@ def main():
             from .inspection import write_inspection
 
             print(json.dumps(write_inspection(args.directory, args.bundle), indent=2))
+        elif args.command == "validation-strength":
+            from .strength import plan_validation_strength, submit_validation_strength
+
+            if args.max_concurrent < 1:
+                raise ValueError("Concurrency limit must be positive")
+            manifest = plan_validation_strength(
+                args.directory, args.training, args.contexts_per_task,
+                args.seed, args.scales, args.hours,
+            )
+            print(f"Planned {len(manifest['jobs'])} jobs in {args.directory}")
+            if args.submit:
+                print(json.dumps(submit_validation_strength(
+                    args.directory, args.max_concurrent
+                ), indent=2))
         elif args.command == "sweep-strength":
             from .inspection import plan_strength_sweep
 

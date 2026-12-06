@@ -22,7 +22,14 @@ def plan_diagnostics(
     seed=1234,
     previews_per_task=1,
     split="val",
+    strength_scales=None,
 ):
+    if strength_scales is not None:
+        from .strength import validate_scales
+
+        validate_scales(strength_scales)
+        if split != "val":
+            raise ValueError("Strength tuning requires validation data")
     if (
         cluster not in ("das6", "snellius")
         or hours <= 0
@@ -65,7 +72,7 @@ def plan_diagnostics(
     ]
     jobs += [
         dict(
-            name=f"replay_{task}",
+            name=f"{'sweep' if strength_scales is not None else 'replay'}_{task}",
             kind="replay",
             task=task,
             cases=[case["id"] for case in chosen],
@@ -89,9 +96,11 @@ def plan_diagnostics(
         oracle_atol=1e-4,
         oracle_rtol=0.02,
     )
+    if strength_scales is not None:
+        spec.update(scales=list(strength_scales), reference_metrics={})
     manifest = dict(
         schema_version=1,
-        stage="diagnostics",
+        stage="strength_sweep" if strength_scales is not None else "diagnostics",
         settings=dict(cluster=cluster, hours=hours),
         source_digest=snapshot(directory / "source.zip"),
         diagnostics=spec,
