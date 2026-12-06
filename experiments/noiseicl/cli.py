@@ -160,6 +160,12 @@ def main():
     rollout.add_argument("--seed", type=int, default=1234)
     rollout.add_argument("--scale", type=float, default=0.25)
     rollout.add_argument("--hours", type=float, default=3)
+    repair = commands.add_parser(
+        "repair-rollouts", help="Preserve completed episodes and record rollout orchestration fixes"
+    )
+    repair.add_argument("--directory", type=Path, required=True)
+    repair.add_argument("--hours", type=float, default=4)
+    repair.add_argument("--episode-timeout", type=int, default=7200)
     prepare = commands.add_parser(
         "prepare", help="Prepare a scalable recorded-history collection; no submission"
     )
@@ -355,6 +361,12 @@ def main():
             )
             print(json.dumps(summary, indent=2))
             print("Prepared collection. No submission.")
+        elif args.command == "repair-rollouts":
+            from .recovery import repair_rollouts
+
+            print(json.dumps(repair_rollouts(
+                args.directory, args.hours, args.episode_timeout
+            ), indent=2))
         elif args.command == "rollouts":
             from .rollouts import plan_rollouts
 

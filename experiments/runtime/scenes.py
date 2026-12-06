@@ -146,3 +146,39 @@ def select_scene(search: SceneSearch, probe: Callable[[int], ProbeResult]) -> tu
             entry["candidate_seed"] = _replacement_seed(data, search.reserved_seeds)
             save_json(search.registry, data)
         raise ValueError(f"Scene slot {search.requested_seed} exhausted {search.max_attempts} feasibility attempts")
+
+
+def reuse_completed_scene(search: SceneSearch, reference: Path) -> tuple[int, str]:
+    """Reuse a completed method's scene, without rerunning its stochastic expert.
+
+    The registry remains authoritative. Completion is evidence of prior setup,
+    not of policy success: unsuccessful completed episodes are valid references.
+    """
+    reference = Path(reference).resolve()
+    if (reference.parent.parent != search.registry.parent.resolve()
+            or not reference.parent.name.startswith(f"scene_{search.requested_seed}_noise_")):
+        raise ValueError("Reference episode belongs to another task or scene slot")
+    episode = read_episode(reference)
+    instruction = episode.get("task_instruction")
+    if not isinstance(instruction, str) or not instruction:
+        raise ValueError("Reference episode has no task instruction")
+    with search.registry.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_json(search.registry, dict(schema_version=1, slots={}))
+        identity = dict(reserved_seeds=list(search.reserved_seeds), max_attempts=search.max_attempts)
+        if data.get("search_settings", identity) != identity:
+            raise ValueError("Scene-search settings changed; use a new campaign")
+        _restore_receipts(data, search.registry)
+        entry = data["slots"].get(str(search.requested_seed), {})
+        accepted = entry.get("accepted_seed")
+        if accepted is None or episode.get("simulator_seed") != accepted:
+            raise ValueError("Completed reference does not match the registered scene")
+        save_json(search.registry, data)
+        _save_receipt(search, accepted)
+        if search.receipt is not None:
+            save_json(search.receipt, dict(
+                requested_seed=search.requested_seed, accepted_seed=accepted,
+                reference_episode=str(Path(reference).resolve()),
+                feasibility_source="completed matched method",
+            ))
+    return accepted, instruction

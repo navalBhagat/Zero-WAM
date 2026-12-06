@@ -65,6 +65,8 @@ def test_failed_icl_episode_still_runs_control_and_online_oracle_and_resumes(tmp
         assert len(client.call_args_list) == 3
         for call in client.call_args_list[1:]:
             assert call.kwargs["env"]["NOISE_INSTRUCTION"] == "Put the cup down"
+            assert call.kwargs["env"]["NOISE_REFERENCE_EPISODE"].endswith("/icl")
+            assert call.kwargs["timeout"] == 7200
         evaluate(tmp_path, manifest, trial_job())
         assert len(client.call_args_list) == 3
     assert all(not row["success"] for row in result["methods"].values())
@@ -134,3 +136,21 @@ def test_live_adapter_checkpoint_and_scale_reach_every_method_client(tmp_path):
     assert all(env["NOISE_DEMO_LATENT"] == "validation_demo.pth" for env in seen_envs)
     assert all(env["NOISE_CORRECTION_SCALE"] == "0.25" for env in seen_envs)
     assert result["methods"]["learned"]["mean_chunk_seconds"] == 2
+
+
+def test_retry_reuses_completed_reference_and_configured_timeout(tmp_path):
+    manifest = dict(settings=Settings(stage=1).to_dict(), episode_timeout_seconds=9000)
+
+    def fail_oracle(command, **kwargs):
+        if kwargs["env"]["NOISE_METHOD"] == "oracle":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        completed_client(command, **kwargs)
+
+    with patch("experiments.noiseicl.execution.subprocess.run", side_effect=fail_oracle):
+        assert evaluate(tmp_path, manifest, trial_job())["status"] == "incomplete"
+    with patch("experiments.noiseicl.execution.subprocess.run", side_effect=completed_client) as client:
+        assert evaluate(tmp_path, manifest, trial_job())["status"] == "completed"
+    assert client.call_count == 1
+    assert client.call_args.kwargs["env"]["NOISE_METHOD"] == "oracle"
+    assert client.call_args.kwargs["env"]["NOISE_REFERENCE_EPISODE"].endswith("/icl")
+    assert client.call_args.kwargs["timeout"] == 9000

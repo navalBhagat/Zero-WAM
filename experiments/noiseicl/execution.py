@@ -46,6 +46,7 @@ def evaluate(campaign, manifest, job):
         )
         accepted = None
         instruction = None
+        reference = None
         for method in job["methods"]:
             directory = trial / method
             try:
@@ -73,6 +74,9 @@ def evaluate(campaign, manifest, job):
                     NOISE_INVERSION_MAX_SCENE_ATTEMPTS="20",
                     NOISE_INVERSION_STEP_TIMEOUT="90",
                 )
+                env.pop("NOISE_REFERENCE_EPISODE", None)
+                if reference is not None:
+                    env["NOISE_REFERENCE_EPISODE"] = str(reference.resolve())
                 if instruction is not None:
                     env["NOISE_INSTRUCTION"] = instruction
                 if job.get("demo_latent"):
@@ -101,13 +105,14 @@ def evaluate(campaign, manifest, job):
                             stdout=log,
                             stderr=subprocess.STDOUT,
                             check=True,
-                            timeout=3600,
+                            timeout=manifest.get("episode_timeout_seconds", 7200),
                         )
                     episode = read_episode(directory)
                 except Exception as error:
                     outcomes[method] = dict(status="incomplete", error=str(error))
                     break
             if accepted is None:
+                reference = directory
                 accepted, instruction = (
                     episode["simulator_seed"],
                     episode["task_instruction"],

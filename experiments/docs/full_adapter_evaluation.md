@@ -169,3 +169,48 @@ rsync -avh --prune-empty-dirs \
   --exclude='*' \
   "$DAS6_LOGIN:$DAS6_REPO/experiments/" inspection-results/full_compare/
 ```
+
+## Recover incomplete scenes after the December rollout repair
+
+Wait until all existing campaign jobs have stopped before syncing source. Run
+locally from the repository (using the DAS6 variables above):
+
+```bash
+rsync -avh --relative \
+  evaluation/robotwin/eval_policy_client_openpi.py \
+  experiments/runtime/scenes.py \
+  experiments/noiseicl/execution.py \
+  experiments/noiseicl/recovery.py \
+  experiments/noiseicl/cli.py \
+  "$DAS6_LOGIN:$DAS6_REPO/"
+```
+
+On DAS6, repair provenance before submitting retries:
+
+```bash
+for model in 44m 200m; do
+  python experiments/scripts/noiseicl.py repair-rollouts \
+    --directory "experiments/stages/13_test_rollouts/$model" \
+    --hours 4 --episode-timeout 7200
+  python experiments/scripts/noiseicl.py submit \
+    --directory "experiments/stages/13_test_rollouts/$model" \
+    --retry --limit 50 --max-concurrent 2
+done
+```
+
+The repair command preserves the prior source archive and manifest under
+`recovery/`, records changed files, and retains every completed method episode,
+including unsuccessful outcomes. It requires inactive jobs, unchanged frozen
+inputs, and source changes restricted to the rollout repair files. It does not
+submit jobs itself. A repaired campaign contains completed episodes from the
+original source and retries under the recorded repaired source.
+
+Each subsequent method reuses a completed method's scene and instruction after
+checking the registry and scene slot. It does not run the stochastic expert
+feasibility test again; actual scene setup still runs and failures remain errors.
+Initial scene selection still requires expert feasibility. The client timeout
+is now two hours by default, configurable via repair; Slurm walltime is separate.
+Four hours is a starting retry budget, not a guarantee of oracle completion.
+
+After retries finish, regenerate `report --plots` for both campaigns. Check
+`success.csv` for five valid matched scenes per task before adding another five.

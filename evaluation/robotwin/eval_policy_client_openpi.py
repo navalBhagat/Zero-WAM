@@ -576,7 +576,9 @@ def eval_policy(task_name,
         args["render_freq"] = 0
 
         if noise_mode and os.environ.get("NOISE_INVERSION_SCENE_REGISTRY"):
-            from experiments.runtime.scenes import ProbeResult, SceneSearch, select_scene, setup_rejection
+            from experiments.runtime.scenes import (
+                ProbeResult, SceneSearch, select_scene, setup_rejection, reuse_completed_scene,
+            )
             from evaluation.robotwin.watchdog import guarded_call
 
             def probe_scene(candidate_seed):
@@ -599,7 +601,13 @@ def eval_policy(task_name,
             search = SceneSearch(Path(os.environ["NOISE_INVERSION_SCENE_REGISTRY"]), st_seed,
                                  reserved, int(os.environ["NOISE_INVERSION_MAX_SCENE_ATTEMPTS"]),
                                  Path(noise_directory) / "scene_selection.json")
-            now_seed, episode_info = select_scene(search, probe_scene)
+            reference = os.environ.get("NOISE_REFERENCE_EPISODE")
+            if reference:
+                now_seed, recorded_instruction = reuse_completed_scene(search, Path(reference))
+                if os.environ.get("NOISE_INSTRUCTION") != recorded_instruction:
+                    raise ValueError("Reference instruction differs from matched episode")
+            else:
+                now_seed, episode_info = select_scene(search, probe_scene)
             expert_check = False
 
         if expert_check:
@@ -643,10 +651,11 @@ def eval_policy(task_name,
         profile.call("scene_setup", TASK_ENV.setup_demo,
                      now_ep_num=now_id, seed=now_seed, is_test=True, **args)
         profile.attach(TASK_ENV, model)
-        episode_info_list = [episode_info["info"]]
-        results = generate_episode_descriptions(args["task_name"], episode_info_list, test_num)
-        instruction = np.random.choice(results[0][instruction_type])
-        instruction = os.environ.get("NOISE_INSTRUCTION", instruction)
+        instruction = os.environ.get("NOISE_INSTRUCTION")
+        if instruction is None:
+            episode_info_list = [episode_info["info"]]
+            results = generate_episode_descriptions(args["task_name"], episode_info_list, test_num)
+            instruction = np.random.choice(results[0][instruction_type])
         TASK_ENV.set_instruction(instruction=instruction)  # set language instruction
 
         if TASK_ENV.eval_video_path is not None:
