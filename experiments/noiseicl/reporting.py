@@ -58,7 +58,10 @@ def campaign_rows(directory):
                 rows.append(
                     dict(
                         campaign=str(directory.resolve()),
-                        sampling_seed=manifest["settings"]["sampling_seed"],
+                        sampling_seed=job.get("sampling_seed", manifest["settings"]["sampling_seed"]),
+                        accepted_scene=summary.get("scene"),
+                        task_instruction=summary.get("task_instruction"),
+                        demo_latent=job.get("demo_latent"),
                         task=job["task"],
                         scene=job["scene"],
                         method=method,
@@ -142,7 +145,7 @@ def report(directory, plots=False, campaigns=None):
             and r["matched_complete"]
         ]
         controls = {
-            (r.get("campaign"), str(r["scene"])): r
+            (r.get("campaign"), str(r["scene"]), str(r.get("sampling_seed", ""))): r
             for r in rows
             if r["task"] == table["task"]
             and r["method"] == "control"
@@ -151,16 +154,16 @@ def report(directory, plots=False, campaigns=None):
         failures = [
             r
             for r in group
-            if not controls[(r.get("campaign"), str(r["scene"]))]["success"]
+            if not controls[(r.get("campaign"), str(r["scene"]), str(r.get("sampling_seed", "")))]["success"]
         ]
         successes = [
             r
             for r in group
-            if controls[(r.get("campaign"), str(r["scene"]))]["success"]
+            if controls[(r.get("campaign"), str(r["scene"]), str(r.get("sampling_seed", "")))]["success"]
         ]
         differences = [
             int(r["success"])
-            - int(controls[(r.get("campaign"), str(r["scene"]))]["success"])
+            - int(controls[(r.get("campaign"), str(r["scene"]), str(r.get("sampling_seed", "")))]["success"])
             for r in group
         ]
         chunk_times = [
@@ -184,7 +187,8 @@ def report(directory, plots=False, campaigns=None):
             # whole scene groups while retaining method pairing within campaigns.
             clusters = {}
             for row, difference in zip(group, differences):
-                clusters.setdefault(str(row["scene"]), []).append(difference)
+                cluster_scene = row.get("accepted_scene") or row["scene"]
+                clusters.setdefault(str(cluster_scene), []).append(difference)
             scenes = list(clusters)
             bootstrap = []
             for _ in range(1000):
@@ -297,7 +301,7 @@ def report(directory, plots=False, campaigns=None):
             rotation=30,
             ha="right",
         )
-        ax.set_ylabel("Success among completed matched trials (%)")
+        ax.set_ylabel("Success among completed matched episodes (%)")
         ax.set_ylim(0, 105)
         ax.legend()
         fig.tight_layout()

@@ -25,11 +25,12 @@ def evaluate(campaign, manifest, job):
 
     verify_inputs(manifest.get("inputs", {}))
     settings = manifest["settings"]
+    sampling_seed = job.get("sampling_seed", settings["sampling_seed"])
     trial = (
         campaign
         / "trials"
         / job["task"]
-        / f"scene_{job['scene']}_noise_{settings['sampling_seed']}"
+        / f"scene_{job['scene']}_noise_{sampling_seed}"
     )
     trial.mkdir(parents=True, exist_ok=True)
     outcomes = {}
@@ -62,7 +63,7 @@ def evaluate(campaign, manifest, job):
                     EPISODE_OFFSET="0",
                     START_SEED=str(job["scene"]),
                     SEED="0",
-                    SAMPLING_SEED=str(settings["sampling_seed"]),
+                    SAMPLING_SEED=str(sampling_seed),
                     ICL_SEED="0",
                     NOISE_CORRECTION_SCALE=str(manifest.get("correction_scale", 1.0)),
                     USE_ICL="1",
@@ -74,6 +75,9 @@ def evaluate(campaign, manifest, job):
                     NOISE_INVERSION_MAX_SCENE_ATTEMPTS="20",
                     NOISE_INVERSION_STEP_TIMEOUT="90",
                 )
+                env.pop("NOISE_FIXED_SCENES", None)
+                if manifest.get("fixed_scenes"):
+                    env["NOISE_FIXED_SCENES"] = "1"
                 env.pop("NOISE_REFERENCE_EPISODE", None)
                 if reference is not None:
                     env["NOISE_REFERENCE_EPISODE"] = str(reference.resolve())
@@ -184,6 +188,8 @@ def evaluate(campaign, manifest, job):
             status="completed" if complete else "incomplete",
             task=job["task"],
             scene=accepted,
+            task_instruction=instruction,
+            sampling_seed=sampling_seed,
             methods=outcomes,
         )
         save_json(trial / "summary.json", summary)

@@ -171,6 +171,16 @@ def main():
     rollout.add_argument("--seed", type=int, default=1234)
     rollout.add_argument("--scale", type=float, default=0.25)
     rollout.add_argument("--hours", type=float, default=3)
+    unseen = commands.add_parser("unseen-rollouts", help="Plan fixed-scene multi-noise-seed held-out evaluation")
+    unseen.add_argument("--training", type=Path, required=True)
+    unseen.add_argument("--directory", type=Path, required=True)
+    unseen.add_argument("--latent-root", type=Path)
+    unseen.add_argument("--scenes", type=int, default=2)
+    unseen.add_argument("--scene-start", type=int, default=500000)
+    unseen.add_argument("--noise-seeds", type=int, nargs="+", default=[910001, 910002, 910003, 910004, 910005])
+    unseen.add_argument("--scale", type=float, default=0.5)
+    unseen.add_argument("--hours", type=float, default=4)
+    unseen.add_argument("--episode-timeout", type=int, default=7200)
     repair = commands.add_parser(
         "repair-rollouts", help="Preserve completed episodes and record rollout orchestration fixes"
     )
@@ -372,6 +382,15 @@ def main():
             )
             print(json.dumps(summary, indent=2))
             print("Prepared collection. No submission.")
+        elif args.command == "unseen-rollouts":
+            from .unseen import plan_unseen
+
+            manifest = plan_unseen(
+                args.directory, args.training, args.latent_root, args.scenes,
+                args.scene_start, args.noise_seeds, args.scale, args.hours,
+                args.episode_timeout,
+            )
+            print(f"Planned {len(manifest['jobs'])} matched jobs, {4 * len(manifest['jobs'])} episodes. No submission.")
         elif args.command == "repair-rollouts":
             from .recovery import repair_rollouts
 

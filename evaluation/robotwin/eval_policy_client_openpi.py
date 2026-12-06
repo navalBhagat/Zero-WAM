@@ -577,7 +577,7 @@ def eval_policy(task_name,
 
         if noise_mode and os.environ.get("NOISE_INVERSION_SCENE_REGISTRY"):
             from experiments.runtime.scenes import (
-                ProbeResult, SceneSearch, select_scene, setup_rejection, reuse_completed_scene,
+                ProbeResult, SceneSearch, select_scene, setup_rejection, reuse_completed_scene, freeze_scene_instruction,
             )
             from evaluation.robotwin.watchdog import guarded_call
 
@@ -585,6 +585,8 @@ def eval_policy(task_name,
                 try:
                     TASK_ENV.setup_demo(now_ep_num=now_id, seed=candidate_seed, is_test=True, **args)
                     information = guarded_call("expert play_once", TASK_ENV.play_once)
+                    if os.environ.get("NOISE_FIXED_SCENES") == "1":
+                        information = {"info": information["info"]}
                     feasible = bool(TASK_ENV.plan_success and TASK_ENV.check_success())
                     return ProbeResult(feasible, information,
                                        "" if feasible else "Expert plan or success check failed")
@@ -600,7 +602,8 @@ def eval_policy(task_name,
             reserved = tuple(map(int, os.environ["NOISE_INVERSION_RESERVED_SCENES"].split(",")))
             search = SceneSearch(Path(os.environ["NOISE_INVERSION_SCENE_REGISTRY"]), st_seed,
                                  reserved, int(os.environ["NOISE_INVERSION_MAX_SCENE_ATTEMPTS"]),
-                                 Path(noise_directory) / "scene_selection.json")
+                                 Path(noise_directory) / "scene_selection.json",
+                                 reuse_feasibility=os.environ.get("NOISE_FIXED_SCENES") == "1")
             reference = os.environ.get("NOISE_REFERENCE_EPISODE")
             if reference:
                 now_seed, recorded_instruction = reuse_completed_scene(search, Path(reference))
@@ -656,6 +659,8 @@ def eval_policy(task_name,
             episode_info_list = [episode_info["info"]]
             results = generate_episode_descriptions(args["task_name"], episode_info_list, test_num)
             instruction = np.random.choice(results[0][instruction_type])
+        if noise_mode and os.environ.get("NOISE_FIXED_SCENES") == "1":
+            instruction = freeze_scene_instruction(search, instruction, os.environ.get("NOISE_INSTRUCTION"))
         TASK_ENV.set_instruction(instruction=instruction)  # set language instruction
 
         if TASK_ENV.eval_video_path is not None:

@@ -154,3 +154,16 @@ def test_retry_reuses_completed_reference_and_configured_timeout(tmp_path):
     assert client.call_args.kwargs["env"]["NOISE_METHOD"] == "oracle"
     assert client.call_args.kwargs["env"]["NOISE_REFERENCE_EPISODE"].endswith("/icl")
     assert client.call_args.kwargs["timeout"] == 9000
+
+
+def test_per_job_noise_seed_reaches_trial_path_and_client(tmp_path):
+    job = dict(trial_job(), sampling_seed=910003)
+    manifest = dict(settings=Settings(stage=1).to_dict(), fixed_scenes=True)
+    with patch("experiments.noiseicl.execution.subprocess.run", side_effect=completed_client) as client:
+        result = evaluate(tmp_path, manifest, job)
+    assert result["status"] == "completed"
+    assert result["sampling_seed"] == 910003
+    for call in client.call_args_list:
+        assert call.kwargs["env"]["SAMPLING_SEED"] == "910003"
+        assert call.kwargs["env"]["NOISE_FIXED_SCENES"] == "1"
+        assert "noise_910003" in call.args[0][-2]

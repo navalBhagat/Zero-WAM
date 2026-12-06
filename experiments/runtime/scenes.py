@@ -23,6 +23,7 @@ class SceneSearch:
     reserved_seeds: tuple[int, ...]
     max_attempts: int = 20
     receipt: Path | None = None
+    reuse_feasibility: bool = False
 
     def __post_init__(self):
         if self.requested_seed not in self.reserved_seeds or self.max_attempts < 1:
@@ -72,17 +73,27 @@ def _restore_receipts(data: dict, registry: Path) -> None:
         if entry["accepted_seed"] not in (None, accepted):
             raise ValueError(f"Conflicting scene receipts for slot {slot}")
         entry["accepted_seed"] = accepted
+        for key in ("episode_info", "instruction"):
+            if key in receipt:
+                if key in entry and entry[key] != receipt[key]:
+                    raise ValueError(f"Conflicting {key} receipts for slot {slot}")
+                entry[key] = receipt[key]
 
 
 def _save_receipt(search: SceneSearch, seed: int) -> None:
     if search.receipt is not None:
-        save_json(search.receipt, dict(requested_seed=search.requested_seed, accepted_seed=seed))
+        entry = read_json(search.registry, {}).get("slots", {}).get(str(search.requested_seed), {})
+        receipt = dict(requested_seed=search.requested_seed, accepted_seed=seed)
+        receipt.update({key: entry[key] for key in ("episode_info", "instruction") if key in entry})
+        save_json(search.receipt, receipt)
 
 
 def _replacement_seed(data: dict, reserved: tuple[int, ...]) -> int:
     used = set(reserved)
     for entry in data["slots"].values():
         used.update(attempt["seed"] for attempt in entry["attempts"])
+        if entry.get("accepted_seed") is not None:
+            used.add(entry["accepted_seed"])
     seed = max(reserved) + 1
     while seed in used:
         seed += 1
@@ -100,6 +111,8 @@ def select_scene(search: SceneSearch, probe: Callable[[int], ProbeResult]) -> tu
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = read_json(search.registry, dict(schema_version=1, slots={}))
         identity = dict(reserved_seeds=list(search.reserved_seeds), max_attempts=search.max_attempts)
+        if search.reuse_feasibility:
+            identity["reuse_feasibility"] = True
         if data.get("search_settings", identity) != identity:
             raise ValueError("Scene-search settings changed; use a new campaign")
         data["search_settings"] = identity
@@ -107,6 +120,10 @@ def select_scene(search: SceneSearch, probe: Callable[[int], ProbeResult]) -> tu
         entry = data["slots"].setdefault(str(search.requested_seed), dict(
             accepted_seed=None, candidate_seed=search.requested_seed, attempts=[]))
         accepted = entry["accepted_seed"]
+        if accepted is not None and search.reuse_feasibility and "episode_info" in entry:
+            save_json(search.registry, data)
+            _save_receipt(search, accepted)
+            return accepted, entry["episode_info"]
         if accepted is not None:
             # Never replace a scene after another noise has already used it.
             attempt = dict(seed=accepted, status="rechecking")
@@ -120,6 +137,8 @@ def select_scene(search: SceneSearch, probe: Callable[[int], ProbeResult]) -> tu
                 attempt.update(status="error", reason=str(error))
                 save_json(search.registry, data)
                 raise
+            if search.reuse_feasibility:
+                entry["episode_info"] = result.episode_info
             attempt["status"] = "rechecked"
             save_json(search.registry, data)
             _save_receipt(search, accepted)
@@ -139,6 +158,8 @@ def select_scene(search: SceneSearch, probe: Callable[[int], ProbeResult]) -> tu
             if result.feasible:
                 attempt["status"] = "accepted"
                 entry["accepted_seed"] = seed
+                if search.reuse_feasibility:
+                    entry["episode_info"] = result.episode_info
                 save_json(search.registry, data)
                 _save_receipt(search, seed)
                 return seed, result.episode_info
@@ -166,6 +187,8 @@ def reuse_completed_scene(search: SceneSearch, reference: Path) -> tuple[int, st
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = read_json(search.registry, dict(schema_version=1, slots={}))
         identity = dict(reserved_seeds=list(search.reserved_seeds), max_attempts=search.max_attempts)
+        if search.reuse_feasibility:
+            identity["reuse_feasibility"] = True
         if data.get("search_settings", identity) != identity:
             raise ValueError("Scene-search settings changed; use a new campaign")
         _restore_receipts(data, search.registry)
@@ -176,9 +199,22 @@ def reuse_completed_scene(search: SceneSearch, reference: Path) -> tuple[int, st
         save_json(search.registry, data)
         _save_receipt(search, accepted)
         if search.receipt is not None:
-            save_json(search.receipt, dict(
-                requested_seed=search.requested_seed, accepted_seed=accepted,
-                reference_episode=str(Path(reference).resolve()),
-                feasibility_source="completed matched method",
-            ))
+            receipt = read_json(search.receipt)
+            receipt.update(reference_episode=str(Path(reference).resolve()),
+                           feasibility_source="completed matched method")
+            save_json(search.receipt, receipt)
     return accepted, instruction
+
+
+def freeze_scene_instruction(search: SceneSearch, proposed: str, required=None) -> str:
+    """Keep one instruction across all noise seeds assigned to a scene slot."""
+    with search.registry.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = read_json(search.registry)
+        entry = data["slots"][str(search.requested_seed)]
+        instruction = entry.setdefault("instruction", proposed)
+        if required is not None and instruction != required:
+            raise ValueError("Instruction differs from the frozen scene instruction")
+        save_json(search.registry, data)
+        _save_receipt(search, entry["accepted_seed"])
+    return instruction
