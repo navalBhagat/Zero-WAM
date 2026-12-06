@@ -116,3 +116,42 @@ rsync -avh \
   "$DAS6_LOGIN:$DAS6_REPO/experiments/stages/17_unseen_multiseed/200m/" \
   "$LOCAL_DIR/"
 ```
+
+## Compute-saving amendment: omit oracle from remaining jobs
+
+After the completed smoke test, the primary evaluation was reduced to ICL,
+Gaussian and learned 200M: **150 primary episodes**, plus any already completed
+oracle episodes retained as supplementary evidence. This change is motivated by
+compute cost, not by excluding an unsuccessful policy outcome.
+
+Wait until no campaign jobs are queued/running. Sync only the amendment files:
+
+```bash
+rsync -avh --relative experiments/noiseicl/{cli,methods}.py \
+  "$DAS6_LOGIN:$DAS6_REPO/"
+```
+
+On DAS6:
+
+```bash
+cd "$ZERO_WAM_ROOT"
+python experiments/scripts/noiseicl.py drop-oracle \
+  --directory experiments/stages/17_unseen_multiseed/200m
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/17_unseen_multiseed/200m --plots
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/17_unseen_multiseed/200m \
+  --limit 50 --max-concurrent 3
+```
+
+The amendment archives the original manifest/source under `amendments/`, retains
+job submissions, and leaves completed summaries/episodes untouched. All primary
+jobs then declare the same three methods, so reports use three-way matching.
+Completed oracle results remain on disk and in the original smoke summary; they
+are not included in the amended primary success table. Completed smoke jobs are
+skipped by submission. For previously submitted failed jobs, inspect their errors
+before using `submit --retry`.
+
+The command refuses active jobs, changed frozen inputs and unrelated source edits.
+Do not overwrite the source digest manually or delete the original campaign.
+Regenerate `report --plots` again after the remaining runs finish.

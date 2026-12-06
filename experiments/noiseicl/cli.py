@@ -181,6 +181,8 @@ def main():
     unseen.add_argument("--scale", type=float, default=0.5)
     unseen.add_argument("--hours", type=float, default=4)
     unseen.add_argument("--episode-timeout", type=int, default=7200)
+    omit = commands.add_parser("drop-oracle", help="Archive an inactive unseen campaign and retain only ICL/Gaussian/learned")
+    omit.add_argument("--directory", type=Path, required=True)
     repair = commands.add_parser(
         "repair-rollouts", help="Preserve completed episodes and record rollout orchestration fixes"
     )
@@ -391,6 +393,10 @@ def main():
                 args.episode_timeout,
             )
             print(f"Planned {len(manifest['jobs'])} matched jobs, {4 * len(manifest['jobs'])} episodes. No submission.")
+        elif args.command == "drop-oracle":
+            from .methods import drop_oracle
+
+            print(json.dumps(drop_oracle(args.directory), indent=2))
         elif args.command == "repair-rollouts":
             from .recovery import repair_rollouts
 
