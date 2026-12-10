@@ -61,6 +61,10 @@ def check_sampler(server, record):
 
 @torch.no_grad()
 def replay_pair(server, request):
+    if "sensitivity" in request:
+        from .sensitivity import replay_sensitivity
+
+        return replay_sensitivity(server, request)
     case = request["replay_case"]
     verify_inputs(case["inputs"])
     if file_sha256(request["prediction"]) != request["prediction_sha256"]:

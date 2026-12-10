@@ -297,6 +297,8 @@ def run_replay_job(campaign, spec, job, client):
                 scales=spec["scales"],
                 reference_metrics=spec.get("reference_metrics", {}).get(pair_id, {}),
             )
+        if "sensitivity" in spec:
+            request["sensitivity"] = spec["sensitivity"]
         result = guarded_call(f"replay {pair_id}", client.infer, request)["replay"]
         outcomes.append(result)
         print(

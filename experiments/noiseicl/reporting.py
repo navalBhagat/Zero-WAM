@@ -93,6 +93,10 @@ def combined_rows(campaigns, output):
 
 def report(directory, plots=False, campaigns=None):
     directory = Path(directory)
+    if not campaigns and read_json(directory / "manifest.json", {}).get("stage") == "icl_sensitivity":
+        from .sensitivity import sensitivity_report
+
+        return sensitivity_report(directory)
     if (
         not campaigns
         and read_json(directory / "manifest.json", {}).get("stage") == "strength_sweep"

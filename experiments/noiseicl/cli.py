@@ -158,6 +158,14 @@ def main():
     direct.add_argument("--hours", type=float, default=3)
     direct.add_argument("--submit", action="store_true")
     direct.add_argument("--max-concurrent", type=int, default=2)
+    sensitivity = commands.add_parser("icl-sensitivity", help="Plan paired ICL perturbation replay on validation histories")
+    sensitivity.add_argument("--source", type=Path, required=True)
+    sensitivity.add_argument("--directory", type=Path, required=True)
+    sensitivity.add_argument("--tasks", nargs="+")
+    sensitivity.add_argument("--contexts-per-task", type=int, default=3)
+    sensitivity.add_argument("--seeds-per-context", type=int, default=3)
+    sensitivity.add_argument("--seed", type=int, default=7654321)
+    sensitivity.add_argument("--hours", type=float, default=3)
     rollout = commands.add_parser(
         "rollouts", help="Plan matched live seen-task evaluation; no retraining"
     )
@@ -425,6 +433,15 @@ def main():
             from .inspection import write_inspection
 
             print(json.dumps(write_inspection(args.directory, args.bundle), indent=2))
+        elif args.command == "icl-sensitivity":
+            from .sensitivity import plan_sensitivity
+
+            manifest = plan_sensitivity(
+                args.directory, args.source, args.tasks, args.contexts_per_task,
+                args.seeds_per_context, args.seed, args.hours,
+            )
+            print(f"Planned {len(manifest['diagnostics']['replay_ids'])} validation pairs. No submission.")
+            print(json.dumps(manifest["diagnostics"]["sensitivity"], indent=2))
         elif args.command == "validation-strength":
             from .strength import plan_validation_strength, submit_validation_strength
 

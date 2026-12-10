@@ -15,12 +15,15 @@ def write_preview(server, videos, path):
     from PIL import Image, ImageDraw
     from ..modules.phase_separation import encode_with_phase_separation
 
-    if videos["teacher"].shape[-1] % 3:
+    reference = next(iter(videos))
+    if videos[reference].shape[-1] % 3:
         raise ValueError("Preview expects three equally sized camera views")
 
     labels = tuple(label for label in LABELS if label in videos)
     if "same_demo" in videos:
         labels += ("same_demo",)
+    if "icl" in videos:
+        labels = ("icl", "plus", "minus")
 
     def decode_views(_):
         vae = server.vae
@@ -47,7 +50,7 @@ def write_preview(server, videos, path):
     # Reuse the existing transformer offload/cache checks around VAE work.
     decoded = encode_with_phase_separation(server, decode_views, None, "replay_preview")
     frames = []
-    for index in range(len(decoded["teacher", 0])):
+    for index in range(len(decoded[reference, 0])):
         rows = [
             np.concatenate([decoded[label, camera][index] for label in labels], axis=1)
             for camera in range(3)
@@ -56,9 +59,9 @@ def write_preview(server, videos, path):
         frame = Image.new("RGB", (grid.shape[1], grid.shape[0] + 32))
         frame.paste(Image.fromarray(grid), (0, 32))
         draw = ImageDraw.Draw(frame)
-        width = decoded["teacher", 0].shape[2]
-        height = decoded["teacher", 0].shape[1]
-        for column, label in enumerate(LABELS):
+        width = decoded[reference, 0].shape[2]
+        height = decoded[reference, 0].shape[1]
+        for column, label in enumerate(labels):
             draw.text((column * width + 5, 8), label, fill="white")
         for camera, name in enumerate(CAMERAS):
             draw.text((5, 36 + camera * height), name, fill="yellow")
