@@ -14,7 +14,7 @@ from wan_va.noise_inversion.diagnostics import (
     verify_inputs,
 )
 from wan_va.noise_inversion.records import read_json, save_json
-from wan_va.noise_inversion.sensitivity import calibration_rms
+from wan_va.noise_inversion.sensitivity import calibration_rms, validate_multipliers
 
 
 def calibration_examples(cases, prediction_directory, checkpoint_hash):
@@ -39,7 +39,10 @@ def calibration_examples(cases, prediction_directory, checkpoint_hash):
 def plan_sensitivity(
     directory, source, tasks=None, contexts_per_task=3,
     seeds_per_context=3, seed=7654321, hours=3,
+    multipliers=None,
 ):
+    if multipliers is not None:
+        validate_multipliers(multipliers)
     directory, source = Path(directory).resolve(), Path(source).resolve()
     original = read_json(source / "manifest.json", {})
     if original.get("stage") not in ("diagnostics", "strength_sweep"):
@@ -103,6 +106,8 @@ def plan_sensitivity(
             calibration_pairs=len(examples), source=str(source),
         ),
     )
+    if multipliers is not None:
+        spec["sensitivity"]["multipliers"] = sorted(multipliers)
     directory.mkdir(parents=True)
     manifest = dict(
         schema_version=1,
@@ -121,6 +126,8 @@ def plan_sensitivity(
 def sensitivity_report(directory):
     directory = Path(directory)
     spec = read_json(directory / "manifest.json")["diagnostics"]
+    if "multipliers" in spec["sensitivity"]:
+        return sweep_report(directory, spec)
     rows = []
     histories = defaultdict(list)
     for pair_id in spec["replay_ids"]:
@@ -157,5 +164,63 @@ def sensitivity_report(directory):
     )
     write_csv(directory / "sensitivity_pairs.csv", rows)
     write_csv(directory / "sensitivity_tasks.csv", task_rows)
+    save_json(directory / "analysis.json", summary)
+    return summary
+
+
+def sweep_report(directory, spec):
+    """Average signs/seeds within history, histories within task, then tasks."""
+    rows, completed = [], 0
+    for pair_id in spec["replay_ids"]:
+        record = read_json(directory / "replay" / pair_id / "record.json", {})
+        if record.get("status") != "completed":
+            continue
+        if len(record.get("sweep", [])) != 2 * len(spec["sensitivity"]["multipliers"]):
+            raise ValueError(f"Incomplete magnitude sweep in completed case: {pair_id}")
+        completed += 1
+        for measured in record["sweep"]:
+            rows.append(dict(
+                id=pair_id, task=record["task"], context=record["context"],
+                seed=record["seed"], branch=measured["branch"],
+                multiplier=measured["multiplier"], delta_rms=measured["delta_rms"],
+                input_mse=measured["input_mse"], video_mse=measured["mse"],
+            ))
+    history_values = defaultdict(list)
+    for row in rows:
+        history_values[(row["task"], row["context"], row["multiplier"])].append(row["video_mse"])
+    history_rows, task_values = [], defaultdict(list)
+    rms = spec["sensitivity"]["rms"]
+    for (task, context, multiplier), values in sorted(history_values.items()):
+        mse = statistics.mean(values)
+        history_rows.append(dict(
+            task=task, context=context, multiplier=multiplier,
+            delta_rms=rms * multiplier, video_mse=mse,
+        ))
+        task_values[(task, multiplier)].append(mse)
+    task_rows = [dict(
+        task=task, multiplier=multiplier, delta_rms=rms * multiplier,
+        histories=len(values), video_mse=statistics.mean(values),
+    ) for (task, multiplier), values in sorted(task_values.items())]
+    macro = []
+    for multiplier in spec["sensitivity"]["multipliers"]:
+        values = [row["video_mse"] for row in task_rows if row["multiplier"] == multiplier]
+        if values:
+            macro.append(dict(
+                multiplier=multiplier, delta_rms=rms * multiplier,
+                tasks=len(values), video_mse=statistics.mean(values),
+            ))
+    summary = dict(
+        split="val", planned_pairs=len(spec["replay_ids"]),
+        completed_pairs=completed, calibration=spec["sensitivity"],
+        tasks=task_rows, macro=macro,
+    )
+    write_csv(directory / "sensitivity_pairs.csv", rows)
+    write_csv(directory / "sensitivity_histories.csv", history_rows)
+    write_csv(directory / "sensitivity_tasks.csv", task_rows)
+    write_csv(directory / "sensitivity_curve.csv", macro)
+    if task_rows:
+        from .sensitivity_plot import plot_sensitivity
+
+        plot_sensitivity(directory, task_rows, macro, completed, len(spec["replay_ids"]))
     save_json(directory / "analysis.json", summary)
     return summary

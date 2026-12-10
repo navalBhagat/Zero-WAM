@@ -14,6 +14,15 @@ from .records import read_json, save_json
 from .replay import check_sampler
 
 
+def validate_multipliers(multipliers):
+    if (
+        not multipliers or len(set(multipliers)) != len(multipliers)
+        or any(not math.isfinite(value) or value < 0 for value in multipliers)
+        or 0 not in multipliers or 1 not in multipliers
+    ):
+        raise ValueError("Use distinct finite nonnegative multipliers including 0 and 1")
+
+
 def calibration_rms(examples, scale=0.5):
     """Average correction energy by seed, history, then task before taking RMS.
 
@@ -88,13 +97,7 @@ def replay_sensitivity(server, request):
     session = recorded_session(
         server, context, "icl", record["seed"], output / "session"
     )
-    videos = {}
-    for name, noise in (
-        ("icl", original),
-        ("repeat", original),
-        ("plus", original + delta),
-        ("minus", original - delta),
-    ):
+    def denoise(noise):
         session.build_context(True)
         if not server.use_icl or not server.use_text:
             raise ValueError("Both branches must retain ICL and cached text")
@@ -108,18 +111,39 @@ def replay_sensitivity(server, request):
         )
         video = server.last_predicted_latents.detach().float().cpu().clone()
         if not torch.isfinite(video).all():
-            raise ValueError(f"Nonfinite sensitivity video: {name}")
+            raise ValueError("Nonfinite sensitivity video")
         if context["chunk"] == 0 and not torch.equal(
             video[:, :, :1], session.initial_frame.float()[:, :, :1]
         ):
             raise ValueError("Observed first frame changed")
-        videos[name] = video
+        return video
+
+    multipliers = settings.get("multipliers", [0, 1])
+    validate_multipliers(multipliers)
+    videos = dict(icl=denoise(original), repeat=denoise(original))
     if not torch.allclose(videos["icl"], videos["repeat"], atol=1e-6, rtol=1e-5):
         raise ValueError("Repeated ICL baseline is not reproducible")
-    metrics = {
-        name: video_metrics(videos[name], videos["icl"], mask)
-        for name in ("repeat", "plus", "minus")
-    }
+    metrics = dict(repeat=video_metrics(videos["repeat"], videos["icl"], mask))
+    sweep = []
+    for multiplier in sorted(multipliers):
+        for branch, sign in (("plus", 1), ("minus", -1)):
+            # Zero uses the repeated baseline. Every nonzero size follows the
+            # same direction; only its amplitude changes, never the seed.
+            noise = original + sign * multiplier * delta
+            video = videos["repeat"] if multiplier == 0 else denoise(noise)
+            measured = video_metrics(video, videos["icl"], mask)
+            sweep.append(dict(
+                multiplier=multiplier,
+                delta_rms=multiplier * settings["rms"],
+                branch=branch,
+                input_mse=masked_mse(noise, original, mask),
+                **measured,
+            ))
+            if multiplier == 1:
+                # Retain anchor-size latents/previews without storing every
+                # denoised sweep chunk in memory or on disk.
+                videos[branch] = video
+                metrics[branch] = measured
     save_tensors(output / "videos.pt", **videos)
     if request["preview"]:
         from .replay_preview import write_preview
@@ -138,5 +162,7 @@ def replay_sensitivity(server, request):
         input_mse=masked_mse(original + delta, original, mask),
         metrics=metrics,
     )
+    if "multipliers" in settings:
+        result["sweep"] = sweep
     save_json(output / "record.json", result)
     return dict(replay=result)

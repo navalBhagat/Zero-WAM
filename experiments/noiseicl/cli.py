@@ -166,6 +166,11 @@ def main():
     sensitivity.add_argument("--seeds-per-context", type=int, default=3)
     sensitivity.add_argument("--seed", type=int, default=7654321)
     sensitivity.add_argument("--hours", type=float, default=3)
+    sensitivity.add_argument(
+        "--multipliers", type=float, nargs="+",
+        default=[0, 0.25, 0.5, 0.75, 1, 1.5, 2],
+        help="Delta RMS multipliers; same direction at every size; include 0 and 1",
+    )
     rollout = commands.add_parser(
         "rollouts", help="Plan matched live seen-task evaluation; no retraining"
     )
@@ -439,6 +444,7 @@ def main():
             manifest = plan_sensitivity(
                 args.directory, args.source, args.tasks, args.contexts_per_task,
                 args.seeds_per_context, args.seed, args.hours,
+                multipliers=args.multipliers,
             )
             print(f"Planned {len(manifest['diagnostics']['replay_ids'])} validation pairs. No submission.")
             print(json.dumps(manifest["diagnostics"]["sensitivity"], indent=2))

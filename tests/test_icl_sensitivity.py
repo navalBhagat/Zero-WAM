@@ -38,7 +38,8 @@ def test_perturbation_has_exact_rms_and_preserves_observed_frame():
     assert ((delta.square() * mask).sum() / mask.sum()).item() == pytest.approx(0.25 ** 2)
 
 
-def test_replay_rebuilds_icl_and_compares_denoised_outputs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sweep", [False, True])
+def test_replay_rebuilds_icl_and_compares_denoised_outputs(tmp_path, monkeypatch, sweep):
     shape = (1, 2, 3, 4, 4)
     original = torch.zeros(shape)
     mask = torch.ones_like(original)
@@ -49,6 +50,7 @@ def test_replay_rebuilds_icl_and_compares_denoised_outputs(tmp_path, monkeypatch
     case = dict(id="one", task="task", context=str(context), record=dict(pair=str(pair), seed=1),
                 inputs={str(pair): file_sha256(pair), str(context): file_sha256(context)})
     calls = []
+    noises = []
     server = SimpleNamespace(use_icl=True, use_text=True)
     session = SimpleNamespace(initial_frame=torch.zeros(1, 2, 1, 4, 4))
 
@@ -59,6 +61,7 @@ def test_replay_rebuilds_icl_and_compares_denoised_outputs(tmp_path, monkeypatch
     def infer(request):
         assert calls[-1] == "reset"
         calls.append("infer")
+        noises.append(request["video_noise"].clone())
         server.last_predicted_latents = 2 * request["video_noise"]
 
     session.build_context = build_context
@@ -67,13 +70,23 @@ def test_replay_rebuilds_icl_and_compares_denoised_outputs(tmp_path, monkeypatch
     monkeypatch.setattr("wan_va.noise_inversion.sensitivity.recorded_session", lambda *args: session)
     request = dict(replay_case=case, sensitivity=dict(rms=0.1, seed=3),
                    output=str(tmp_path / "out"), preview=False)
+    if sweep:
+        request["sensitivity"]["multipliers"] = [0, 0.5, 1, 2]
     result = replay_sensitivity(server, request)["replay"]
-    assert calls == ["reset", "infer"] * 4
+    count = 8 if sweep else 4
+    assert calls == ["reset", "infer"] * count
     assert result["metrics"]["repeat"]["mse"] == 0
     assert result["metrics"]["plus"]["mse"] == pytest.approx(0.04)
     assert result["metrics"]["minus"]["frame_mse"][0] is None
     assert replay_sensitivity(server, request)["replay"] == result
-    assert len(calls) == 8
+    assert len(calls) == 2 * count
+    if sweep:
+        assert len(result["sweep"]) == 8
+        assert result["sweep"][0]["mse"] == 0
+        assert result["sweep"][-1]["mse"] == pytest.approx(0.16)
+        assert torch.allclose(noises[4], 2 * noises[2])
+        assert torch.allclose(noises[6], 4 * noises[2])
+        assert torch.equal(noises[2], -noises[3])
 
 
 def test_planner_reuses_validation_predictions(completed_diagnostics, tmp_path):
@@ -93,3 +106,40 @@ def test_planner_reuses_validation_predictions(completed_diagnostics, tmp_path):
     save_json(path, source)
     with pytest.raises(ValueError, match="never test"):
         plan_sensitivity(tmp_path / "bad", completed_diagnostics)
+
+
+def test_sweep_report_generates_combined_task_plot(completed_diagnostics, tmp_path):
+    from experiments.noiseicl.sensitivity import plan_sensitivity, sensitivity_report
+
+    directory = tmp_path / "sweep"
+    with patch("experiments.noiseicl.sensitivity.snapshot", return_value="digest"):
+        manifest = plan_sensitivity(
+            directory, completed_diagnostics, contexts_per_task=1,
+            seeds_per_context=1, multipliers=[0, 0.5, 1, 2],
+        )
+    spec = manifest["diagnostics"]
+    cases = {case["id"]: case for case in spec["cases"]}
+    for pair_id in spec["replay_ids"]:
+        case = cases[pair_id]
+        save_json(directory / "replay" / pair_id / "record.json", dict(
+            status="completed", task=case["task"], context=case["context"], seed=11,
+            sweep=[dict(
+                multiplier=value, delta_rms=value * spec["sensitivity"]["rms"],
+                branch=branch, input_mse=value ** 2, mse=2 * value ** 2,
+            ) for value in (0, 0.5, 1, 2) for branch in ("plus", "minus")],
+        ))
+    summary = sensitivity_report(directory)
+    assert summary["completed_pairs"] == 2
+    assert summary["macro"][-1]["video_mse"] == 8
+    assert len(summary["tasks"]) == 8
+    assert (directory / "sensitivity_sweep.png").is_file()
+    assert (directory / "sensitivity_sweep.svg").is_file()
+    assert (directory / "sensitivity_histories.csv").is_file()
+
+
+@pytest.mark.parametrize("values", [[], [0, 0.5], [0, 1, 1], [0, 1, -1], [0, 1, float("nan")]])
+def test_sweep_rejects_invalid_multipliers(values):
+    from wan_va.noise_inversion.sensitivity import validate_multipliers
+
+    with pytest.raises(ValueError, match="multipliers"):
+        validate_multipliers(values)
