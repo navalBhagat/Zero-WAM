@@ -85,7 +85,7 @@ Run locally; replace the login and absolute remote repository path:
 ```bash
 SNELLIUS_LOGIN='YOUR_USERNAME@snellius.surf.nl'
 SNELLIUS_REPO='/absolute/path/to/Zero-WAM'
-LOCAL_ROLLOUTS="$HOME/projects/Zero-WAM/inspection-results/08_seen_rollouts"
+LOCAL_ROLLOUTS="$HOME/projects/Zero-WAM/experiments/stages/08_seen_rollouts"
 mkdir -p "$LOCAL_ROLLOUTS"
 rsync -avh --progress \
   --include='/analysis.json' --include='/success.csv' \

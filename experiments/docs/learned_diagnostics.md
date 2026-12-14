@@ -184,7 +184,7 @@ variables are deliberately not used in the transfer path.
 ```bash
 SNELLIUS_LOGIN='YOUR_USERNAME@snellius.surf.nl'
 SNELLIUS_REPO='/absolute/path/to/Zero-WAM'
-LOCAL_REVIEW="$HOME/projects/Zero-WAM/inspection-results/06_diagnostics"
+LOCAL_REVIEW="$HOME/projects/Zero-WAM/experiments/stages/06_diagnostics"
 mkdir -p "$LOCAL_REVIEW"
 rsync -avh --progress \
   "$SNELLIUS_LOGIN:$SNELLIUS_REPO/experiments/stages/06_diagnostics/inspection/replay_review.tar.gz" \
@@ -242,7 +242,7 @@ This is exploratory validation analysis; keep the test set untouched.
 Copy the small sweep reports from your local terminal after generating them:
 
 ```bash
-LOCAL_SWEEP="$HOME/projects/Zero-WAM/inspection-results/07_strength_sweep"
+LOCAL_SWEEP="$HOME/projects/Zero-WAM/experiments/stages/07_strength_sweep"
 mkdir -p "$LOCAL_SWEEP"
 rsync -avh --progress \
   --include='/analysis.json' --include='/strength_tasks.csv' \

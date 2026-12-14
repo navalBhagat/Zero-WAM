@@ -17,6 +17,10 @@ class OnlineSession:
         self.request = request
         self.settings = request["noise_session"]
         self.method = self.settings["method"]
+        from .policy_sensitivity import validate_perturbation
+        self.perturbation = validate_perturbation(self.settings.get("policy_perturbation"))
+        if self.perturbation is not None and self.method != "icl":
+            raise ValueError("Policy perturbations require ICL, without inversion")
         self.correction_scale = float(self.settings.get("correction_scale", 1.0))
         if not math.isfinite(self.correction_scale) or self.correction_scale < 0:
             raise ValueError("Correction scale must be finite and nonnegative")
@@ -206,6 +210,11 @@ class OnlineSession:
         error = None
         target = None
         recovered = original
+        perturbation_record = None
+        teacher_noise = original
+        if self.perturbation is not None:
+            from .policy_sensitivity import perturb_video
+            teacher_noise, perturbation_record = perturb_video(original, self.perturbation, index)
         if self.method in ("oracle", "icl"):
             if self.method == "oracle":
                 self.build_context(True)
@@ -214,7 +223,7 @@ class OnlineSession:
                     observation,
                     video_only=self.method == "oracle",
                     initial_latent=self.initial_frame,
-                    video_noise=original,
+                    video_noise=teacher_noise,
                     action_noise=action_noise,
                 )
             )
@@ -291,6 +300,11 @@ class OnlineSession:
             student_uses_icl=self.method == "icl",
             fallback=False,
         )
+        if self.perturbation is not None:
+            from .policy_sensitivity import noise_digest
+            record.update(policy_perturbation=perturbation_record,
+                          original_video_noise_sha256=noise_digest(original),
+                          action_noise_sha256=noise_digest(action_noise), inversion_used=False)
         with (self.root / "chunks.jsonl").open("a") as stream:
             stream.write(json.dumps(record) + "\n")
         return result

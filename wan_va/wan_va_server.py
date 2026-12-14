@@ -1325,6 +1325,9 @@ class VA_Server:
         compute_kv_cache = obs.get('compute_kv_cache', False)
 
         if self.use_icl_model:
+            if obs.get("action_sensitivity_case"):
+                from .noise_inversion.policy_sensitivity import replay_action_sensitivity
+                return replay_action_sensitivity(self, obs)
             if not obs.get("collect_context"):
                 self.recorded_context_reuse = None
             if obs.get("replay_case"):
@@ -1362,6 +1365,7 @@ class VA_Server:
                     self.noise_session = OnlineSession(self, obs)
                 metadata = self._episode_metadata(prompt, obs)
                 metadata["noise_method"] = (obs.get("noise_session") or {}).get("method")
+                metadata["policy_perturbation"] = (obs.get("noise_session") or {}).get("policy_perturbation")
                 return dict(metadata=metadata)
             if compute_kv_cache:
                 if getattr(self, "noise_session", None) is not None:

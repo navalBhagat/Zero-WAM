@@ -155,7 +155,7 @@ latents, videos, pair files or source archives are included.
 ```bash
 DAS6_LOGIN='pcurvo@YOUR_DAS6_HOST'
 DAS6_REPO='/var/scratch/pcurvo/nbhagat-workspace/src/Zero-WAM'
-mkdir -p inspection-results/full_compare
+mkdir -p experiments
 rsync -avh --prune-empty-dirs \
   --include='/plots/' --include='/plots/full_compare/' \
   --include='/plots/full_compare/***' \
@@ -167,7 +167,7 @@ rsync -avh --prune-empty-dirs \
   --include='replay_tasks.csv' --include='success.csv' \
   --include='trials.csv' --include='timing.csv' --include='success.png' \
   --exclude='*' \
-  "$DAS6_LOGIN:$DAS6_REPO/experiments/" inspection-results/full_compare/
+  "$DAS6_LOGIN:$DAS6_REPO/experiments/" experiments/
 ```
 
 ## Recover incomplete scenes after the December rollout repair

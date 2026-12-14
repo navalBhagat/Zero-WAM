@@ -108,7 +108,7 @@ and two-hour per-client timeout are initial budgets, not runtime guarantees.
 ## Copy small results locally
 
 ```bash
-LOCAL_DIR='implementation/results/inspection-results/full_compare/stages/17_unseen_multiseed/200m'
+LOCAL_DIR='experiments/stages/17_unseen_multiseed/200m'
 mkdir -p "$LOCAL_DIR"
 rsync -avh \
   --include='analysis.json' --include='success.csv' --include='trials.csv' \

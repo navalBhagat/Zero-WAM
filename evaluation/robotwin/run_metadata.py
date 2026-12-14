@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 ENV_KEYS = (
     'NOISE_METHOD',
+    'NOISE_POLICY_PERTURBATION',
     'NOISE_OUTPUT',
     'COUNT_POLICY_FLOPS',
     'RUN_DIAGNOSTICS',

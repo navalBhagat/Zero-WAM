@@ -49,6 +49,13 @@ def evaluate(campaign, manifest, job):
         instruction = None
         reference = None
         for method in job["methods"]:
+            is_icl = method in ("icl", "icl_plus", "icl_minus")
+            policy_perturbation = None
+            if manifest.get("stage") == "policy_sensitivity_rollouts":
+                policy_perturbation = dict(
+                    rms=manifest["perturbation_rms"], seed=manifest["perturbation_seed"],
+                    sign={"icl": 0, "icl_plus": 1, "icl_minus": -1}[method],
+                    key=f"{job['task']}:{job['scene']}:{sampling_seed}")
             directory = trial / method
             try:
                 episode = read_episode(directory)
@@ -57,7 +64,7 @@ def evaluate(campaign, manifest, job):
                 directory.mkdir(parents=True)
                 env = dict(
                     os.environ,
-                    NOISE_METHOD="learned" if method == "learned_shuffled" else method,
+                    NOISE_METHOD="icl" if is_icl else "learned" if method == "learned_shuffled" else method,
                     NOISE_OUTPUT=str(directory / "noise"),
                     TEST_NUM="1",
                     EPISODE_OFFSET="0",
@@ -67,7 +74,7 @@ def evaluate(campaign, manifest, job):
                     ICL_SEED="0",
                     NOISE_CORRECTION_SCALE=str(manifest.get("correction_scale", 1.0)),
                     USE_ICL="1",
-                    USE_TEXT="1" if method == "icl" else "0",
+                    USE_TEXT="1" if is_icl else "0",
                     TEXT_GUIDANCE_SCALE="1",
                     ICL_GUIDANCE_SCALE="5",
                     NOISE_INVERSION_SCENE_REGISTRY=str(trial.parent / "scenes.json"),
@@ -75,6 +82,9 @@ def evaluate(campaign, manifest, job):
                     NOISE_INVERSION_MAX_SCENE_ATTEMPTS="20",
                     NOISE_INVERSION_STEP_TIMEOUT="90",
                 )
+                env.pop("NOISE_POLICY_PERTURBATION", None)
+                if policy_perturbation is not None:
+                    env["NOISE_POLICY_PERTURBATION"] = json.dumps(policy_perturbation)
                 env.pop("NOISE_FIXED_SCENES", None)
                 if manifest.get("fixed_scenes"):
                     env["NOISE_FIXED_SCENES"] = "1"
@@ -129,17 +139,21 @@ def evaluate(campaign, manifest, job):
                     "Comparison methods do not share the same scene/instruction"
                 )
             metadata = episode["server"]
-            expected_method = "learned" if method == "learned_shuffled" else method
+            expected_method = "icl" if is_icl else "learned" if method == "learned_shuffled" else method
             if (
                 metadata.get("noise_method") != expected_method
-                or metadata["use_text"] != (method == "icl")
-                or metadata.get("cached_caption_used", False) != (method == "icl")
+                or metadata["use_text"] != is_icl
+                or metadata.get("cached_caption_used", False) != is_icl
                 or metadata.get("model_text") != ""
                 or metadata.get("target_text_source") != "empty"
             ):
                 raise ValueError("Unexpected method/caption/instruction conditioning")
-            if method != "icl" and metadata["use_icl"]:
+            if not is_icl and metadata["use_icl"]:
                 raise ValueError("Student received ICL context")
+            if policy_perturbation is not None and (
+                not metadata["use_icl"] or metadata.get("policy_perturbation") != policy_perturbation
+            ):
+                raise ValueError("Unexpected policy perturbation or missing ICL")
             records = [
                 json.loads(line)
                 for line in (directory / "noise/chunks.jsonl").read_text().splitlines()
@@ -157,6 +171,9 @@ def evaluate(campaign, manifest, job):
             ]
             if len(records) != episode["rollout_chunks"]:
                 raise ValueError("Chunk diagnostics do not cover the completed rollout")
+            if policy_perturbation is not None:
+                from .policy_sensitivity import validate_live_chunks
+                validate_live_chunks(records, policy_perturbation)
             outcomes[method] = dict(
                 status="completed",
                 success=episode["success"],
@@ -347,6 +364,9 @@ def execute(campaign, name):
             job,
             WebsocketClientPolicy(host="127.0.0.1", port=int(os.environ["PORT"])),
         )
+    elif job["kind"] == "action_sensitivity":
+        from .policy_sensitivity import run_action_job
+        summary = run_action_job(campaign, manifest, job)
     elif job["kind"] == "train":
         from wan_va.noise_inversion.training import train
 
