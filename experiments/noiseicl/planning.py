@@ -121,12 +121,23 @@ def seen_evaluation_jobs(dataset):
 
 
 def training_jobs(settings, dataset):
+    print("Checking collection manifest and job completion...", flush=True)
     root = completed_collection(dataset)
     jobs = [dict(name="train", kind="train", dataset=str(root), submissions=[])]
+    if settings.training_only and settings.skip_dataset_audit:
+        print("Skipping dataset audit as requested; training validates its input partitions.", flush=True)
+        return jobs
     if settings.training_only:
         from wan_va.noise_inversion.quality import inspect_dataset
 
-        quality = inspect_dataset(root, check_tensors=False)
+        print(
+            "Auditing dataset metadata and provenance. Imported pairs require full "
+            "tensor SHA256 reads; this can be slow on shared storage.", flush=True,
+        )
+        quality = inspect_dataset(
+            root, check_tensors=False,
+            progress=lambda message: print(message, flush=True),
+        )
         if not quality["passed"]:
             raise ValueError(
                 "Dataset quality checks failed: " + "; ".join(quality["errors"][:5])
@@ -164,6 +175,7 @@ def plan(directory, settings, contexts=None, dataset=None):
             patch_embedding=str(path), patch_embedding_sha256=file_sha256(path)
         )
     directory.mkdir(parents=True, exist_ok=False)
+    print("Creating campaign source snapshot...", flush=True)
     digest = snapshot(directory / "source.zip")
     stage = "train" if settings.training_only else STAGES[settings.stage]
     manifest = dict(

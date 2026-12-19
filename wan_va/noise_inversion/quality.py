@@ -83,6 +83,7 @@ def inspect_dataset(
     check_tensors: bool = True,
     worst: int = 10,
     require_task_coverage: bool = True,
+    progress=None,
 ) -> dict:
     """Summarize errors and report integrity failures without modifying the data."""
     directory = Path(directory).resolve()
@@ -96,7 +97,9 @@ def inspect_dataset(
     statuses = Counter()
     seen_ids = set()
 
-    for pair in planned:
+    for index, pair in enumerate(planned):
+        if progress is not None and index % 100 == 0:
+            progress(f"Dataset audit: {index}/{len(planned)} pairs; checking records and provenance")
         pair_id = pair["id"]
         if pair_id in seen_ids:
             errors.append(f"Duplicate planned pair ID: {pair_id}")
@@ -193,6 +196,8 @@ def inspect_dataset(
             # first damaged JSON/tensor file and conceal the rest of the dataset.
             errors.append(f"{pair_id}: {error}")
 
+    if progress is not None:
+        progress(f"Dataset audit: {len(planned)}/{len(planned)} pairs; checking splits and unexpected records")
     errors.extend(split_violations(list(valid_contexts.values())))
     unexpected = {
         path.parent.name for path in directory.glob("pairs/*/record.json")

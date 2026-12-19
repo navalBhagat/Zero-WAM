@@ -81,3 +81,8 @@ GPU batching. At 20K pairs, 10K steps at batch 8 gives about four average passes
 Walltime is an initial budget, not a runtime estimate; full endpoint validation
 costs 5 model evaluations per pair. Check the overfit job timing before submitting
 the full run. There is no pretrained embedding requirement for this architecture.
+
+For an unchanged dataset already audited, add `--skip-dataset-audit` to a
+stage-5 `--training-only` plan. This skips the full planning-time pair audit;
+collection manifest/completion checks and training partition checks still run.
+The choice is recorded in campaign settings. Omit the flag to audit normally.

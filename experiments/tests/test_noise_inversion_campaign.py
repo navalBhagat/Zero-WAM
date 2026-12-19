@@ -239,3 +239,19 @@ def test_direct_strength_submits_adapter_then_dependent_throttled_array(tmp_path
     assert "--array=0-1%2" in sbatch.call_args_list[1].args[0]
     mapping = Path(sbatch.call_args_list[1].kwargs["env"]["NOISE_ARRAY_MAP"])
     assert json.loads(mapping.read_text()) == ["sweep_one", "sweep_two"]
+
+
+def test_training_plan_can_explicitly_skip_dataset_audit(tmp_path):
+    from experiments.noiseicl.planning import training_jobs
+
+    settings = Settings(stage=5, training_only=True, skip_dataset_audit=True)
+    settings.validate()
+    root = tmp_path / "dataset"
+    with patch("experiments.noiseicl.planning.completed_collection", return_value=root), patch(
+        "wan_va.noise_inversion.quality.inspect_dataset"
+    ) as audit:
+        jobs = training_jobs(settings, root)
+    audit.assert_not_called()
+    assert jobs[0]["dataset"] == str(root)
+    with pytest.raises(ValueError, match="requires stage 5"):
+        Settings(stage=1, skip_dataset_audit=True).validate()

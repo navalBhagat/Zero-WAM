@@ -62,6 +62,10 @@ def main():
     p.add_argument("--heads", type=int, default=8)
     p.add_argument("--overfit-pairs", type=int, default=0)
     p.add_argument(
+        "--skip-dataset-audit", action="store_true",
+        help="Skip the planning-time full dataset audit for an unchanged dataset",
+    )
+    p.add_argument(
         "--training-only",
         action="store_true",
         help="Stage 5: train without scheduling simulator evaluation",
@@ -301,6 +305,7 @@ def main():
                 ),
                 overfit_pairs=args.overfit_pairs,
                 training_only=args.training_only,
+                skip_dataset_audit=args.skip_dataset_audit,
             )
             manifest = plan(args.directory, settings, args.contexts, args.dataset)
             print(

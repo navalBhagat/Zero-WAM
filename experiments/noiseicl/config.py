@@ -47,6 +47,7 @@ class Settings:
     heads: int = 8
     overfit_pairs: int = 0
     training_only: bool = False
+    skip_dataset_audit: bool = False
     embedding_width: int = 0
     ffn_width: int = 0
     patch_embedding: str | None = None
@@ -56,6 +57,8 @@ class Settings:
     gradient_checkpointing: bool = True
 
     def validate(self):
+        if self.skip_dataset_audit and not (self.stage == 5 and self.training_only):
+            raise ValueError("--skip-dataset-audit requires stage 5 and --training-only")
         TrainingHyperparameters(
             self.learning_rate, self.weight_decay, self.validate_every
         ).validate()
