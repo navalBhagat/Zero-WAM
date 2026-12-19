@@ -20,6 +20,7 @@ class AdapterConfig:
     architecture: str = "vit"
     embedding_width: int = 0
     ffn_width: int = 0
+    flow_steps: int = 5
 
 
 class SwiGLU(nn.Module):
@@ -192,6 +193,10 @@ def load_adapter(path, device, backbone=None, backbone_path=None):
             if root != Path(checkpoint["config"]["backbone"]).resolve():
                 raise ValueError("Refiner and student must use the same frozen checkpoint")
         model = LoRANoiseRefiner(LoRAConfig(**checkpoint["config"]), backbone=backbone)
+    elif checkpoint["config"].get("architecture") == "dit":
+        from .dit import NoiseFlowAdapter
+
+        model = NoiseFlowAdapter(AdapterConfig(**checkpoint["config"]))
     else:
         model = NoiseAdapter(AdapterConfig(**checkpoint["config"]))
     restore_adapter(model, checkpoint["model"])

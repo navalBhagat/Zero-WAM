@@ -56,7 +56,7 @@ def main():
         "--gradient-checkpointing",
         action=argparse.BooleanOptionalAction, default=True,
     )
-    p.add_argument("--architecture", choices=("vit", "mlp"), default="vit")
+    p.add_argument("--architecture", choices=("vit", "mlp", "dit"), default="vit")
     p.add_argument("--width", type=int, default=512)
     p.add_argument("--layers", type=int, default=8)
     p.add_argument("--heads", type=int, default=8)

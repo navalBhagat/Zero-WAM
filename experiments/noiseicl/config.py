@@ -78,7 +78,7 @@ class Settings:
             raise ValueError("Seeds must be nonnegative")
         if (
             min(self.width, self.layers, self.heads) < 1
-            or self.architecture not in ("vit", "mlp", "zerowam_lora")
+            or self.architecture not in ("vit", "mlp", "dit", "zerowam_lora")
             or self.width % self.heads
         ):
             raise ValueError("Invalid adapter architecture")

@@ -61,12 +61,15 @@ def settings(**overrides):
     return dict(values, **overrides)
 
 
-def test_training_checkpoint_restores_model_optimizer_and_rng(dataset, tmp_path):
+@pytest.mark.parametrize("architecture", ["vit", "dit"])
+def test_training_checkpoint_restores_model_optimizer_and_rng(dataset, tmp_path, architecture):
+    def run_settings(**overrides):
+        return {**settings(**overrides), "architecture": architecture}
     output = tmp_path / "resumed"
-    assert train(dataset, output, settings())["status"] == "completed"
+    assert train(dataset, output, run_settings())["status"] == "completed"
     assert load_adapter(output / "adapter.pt", "cpu").config.width == 32
-    train(dataset, output, settings(train_steps=3))
-    train(dataset, tmp_path / "continuous", settings(train_steps=3))
+    train(dataset, output, run_settings(train_steps=3))
+    train(dataset, tmp_path / "continuous", run_settings(train_steps=3))
     resumed = torch.load(output / "latest.pt", weights_only=False)
     continuous = torch.load(tmp_path / "continuous/latest.pt", weights_only=False)
     assert resumed["step"] == 3

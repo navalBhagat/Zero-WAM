@@ -15,6 +15,8 @@ from .training_config import TrainingHyperparameters
 
 def loss_for(model, record, context, device):
     original, target, mask, demo, robot, actions = load_example(record, context, device)
+    if model.config.architecture == "dit" and model.training:
+        return model.flow_loss(original, target, mask, demo, robot, actions, context["chunk"])
     prediction = model(original, demo, robot, actions, context["chunk"])
     denominator = mask.sum().clamp_min(1)
     loss = ((prediction - target).square() * mask).sum() / denominator
@@ -160,6 +162,10 @@ def train(dataset, output, settings):
             gradient_checkpointing=settings.get("gradient_checkpointing", True),
         )
         model = LoRANoiseRefiner(config).to(device)
+    elif settings["architecture"] == "dit":
+        from .dit import NoiseFlowAdapter
+
+        model = NoiseFlowAdapter(config).to(device)
     else:
         model = NoiseAdapter(config).to(device)
     if getattr(config, "embedding_width", 0):
