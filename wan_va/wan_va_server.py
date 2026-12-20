@@ -2,8 +2,6 @@
 import argparse
 import os
 import time
-from functools import partial
-from pathlib import Path
 from PIL import Image
 from diffusers.video_processor import VideoProcessor
 from diffusers.utils import export_to_video

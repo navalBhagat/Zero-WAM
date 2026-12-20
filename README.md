@@ -10,19 +10,15 @@ robot history, reverses the predicted video into noise, and generates actions
 without ICL or language. Only the final actions advance the simulator.
 
 The learned adapter replaces this teacher/reversal operation with a residual
-patch transformer. It receives Gaussian noise, human video latents, robot history
+ViT/MLP, a flow DiT, or a pretrained LoRA refiner. It receives Gaussian noise, human video latents, robot history
 and prior actions; the Zero-WAM backbone still receives no human context or text.
 
-External DINO/reward guidance is removed. Native ICL classifier-free guidance
-remains part of the teacher. ICL predictions use the demo's cached caption, with
-an empty target-instruction embedding to match the original author's setup. Inversion/control/learned sampling use no
-text or human KV context. Do not pool runs made before this caption restoration
-with the caption-restored campaign.
+The ICL teacher uses the demo's cached caption and an empty target instruction.
+Inversion, control and learned sampling use neither text nor human KV context.
+Keep caption-free historical runs separate from caption-restored results.
 
-Five campaigns are implemented: seven-task smoke evaluation, multi-scene signal
-evaluation, a 100-pair collection benchmark, grouped dataset collection, and
-adapter training with seen/unseen evaluation. Historical results are preserved;
-old guidance campaigns are not supported.
+See [training](experiments/docs/training.md) for audits and overfit checks, and
+[flow DiT](experiments/docs/noise_dit.md) for five-step noise correction.
 
 Run `python experiments/scripts/noiseicl.py --help`. Planning never submits jobs;
 submission is an explicit, bounded command. Start with one full task before

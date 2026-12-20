@@ -1,7 +1,6 @@
 """Common-denominator success tables, collection quality and measured GPU time."""
 
 import csv
-import json
 import random
 from pathlib import Path
 

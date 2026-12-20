@@ -1,6 +1,6 @@
 """Residual patch transformer; frozen VAE latents supply demonstration/context."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import math
 
 import torch
@@ -78,12 +78,14 @@ class AdapterBlock(nn.Module):
         return noise + self.feedforward(self.norm3(noise))
 
 
-class NoiseAdapter(nn.Module):
-    def __init__(self, config):
+class PatchAdapter(nn.Module):
+    """Shared latent patch embeddings and output geometry for noise adapters."""
+
+    def __init__(self, config, block=None):
         super().__init__()
         self.config = config
-        if config.width % config.heads or config.architecture not in ("vit", "mlp"):
-            raise ValueError("Invalid adapter width/heads or architecture")
+        if config.heads < 1 or config.width < 1 or config.width % config.heads:
+            raise ValueError("Adapter width must be positive and divisible by heads")
         size = config.channels * config.patch**2
         self.input = nn.Linear(size, config.embedding_width or config.width)
         self.reduce = (
@@ -97,8 +99,9 @@ class NoiseAdapter(nn.Module):
         self.modality = nn.Embedding(3, config.width)
         self.action = nn.Linear(config.action_channels, config.width)
         self.progress = nn.Linear(1, config.width)
-        block = AdapterBlock if config.architecture == "vit" else MLPBlock
-        self.blocks = nn.ModuleList(block(config) for _ in range(config.layers))
+        self.blocks = nn.ModuleList(
+            block(config) for _ in range(config.layers) if block is not None
+        )
         self.output = nn.Linear(config.width, size)
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
@@ -135,6 +138,24 @@ class NoiseAdapter(nn.Module):
         pooled = F.adaptive_avg_pool3d(latent.float(), (frames, side * p, side * p))
         return self.tokenize(pooled.to(latent), modality)
 
+    def unpatchify(self, patches, shape):
+        batch, channels, frames, height, width = shape
+        p = self.config.patch
+        patches = patches.reshape(
+            batch, frames, height // p, width // p, channels, p, p
+        )
+        return patches.permute(0, 4, 1, 2, 5, 3, 6).reshape(shape)
+
+
+class NoiseAdapter(PatchAdapter):
+    """One-pass residual ViT or patch MLP."""
+
+    def __init__(self, config):
+        if config.architecture not in ("vit", "mlp"):
+            raise ValueError("NoiseAdapter requires architecture='vit' or 'mlp'")
+        block = AdapterBlock if config.architecture == "vit" else MLPBlock
+        super().__init__(config, block)
+
     def forward(self, noise, demo, robot, actions, chunk=0):
         original_dtype = noise.dtype
         dtype = self.input.weight.dtype
@@ -155,12 +176,7 @@ class NoiseAdapter(nn.Module):
         tokens = tokens + self.progress(progress / 100)
         for block in self.blocks:
             tokens = block(tokens, context)
-        batch, channels, frames, height, width = noise.shape
-        p = self.config.patch
-        residual = self.output(tokens).reshape(
-            batch, frames, height // p, width // p, channels, p, p
-        )
-        residual = residual.permute(0, 4, 1, 2, 5, 3, 6).reshape_as(noise)
+        residual = self.unpatchify(self.output(tokens), noise.shape)
         return noise + residual.to(original_dtype)
 
 
@@ -177,10 +193,23 @@ def restore_adapter(model, state):
         model.load_state_dict(state)
 
 
+def build_adapter(config, backbone=None):
+    """Construct an adapter without importing the frozen backbone for patch models."""
+    if config.architecture == "zerowam_lora":
+        from .lora import LoRANoiseRefiner
+
+        return LoRANoiseRefiner(config, backbone=backbone)
+    if config.architecture == "dit":
+        from .dit import NoiseFlowAdapter
+
+        return NoiseFlowAdapter(config)
+    return NoiseAdapter(config)
+
+
 def load_adapter(path, device, backbone=None, backbone_path=None):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     if checkpoint["config"].get("architecture") == "zerowam_lora":
-        from .lora import LoRAConfig, LoRANoiseRefiner
+        from .lora import LoRAConfig
 
         if backbone is not None:
             from pathlib import Path
@@ -192,12 +221,9 @@ def load_adapter(path, device, backbone=None, backbone_path=None):
                 root /= "transformer"
             if root != Path(checkpoint["config"]["backbone"]).resolve():
                 raise ValueError("Refiner and student must use the same frozen checkpoint")
-        model = LoRANoiseRefiner(LoRAConfig(**checkpoint["config"]), backbone=backbone)
-    elif checkpoint["config"].get("architecture") == "dit":
-        from .dit import NoiseFlowAdapter
-
-        model = NoiseFlowAdapter(AdapterConfig(**checkpoint["config"]))
+        config = LoRAConfig(**checkpoint["config"])
     else:
-        model = NoiseAdapter(AdapterConfig(**checkpoint["config"]))
+        config = AdapterConfig(**checkpoint["config"])
+    model = build_adapter(config, backbone=backbone)
     restore_adapter(model, checkpoint["model"])
     return model.to(device).eval()

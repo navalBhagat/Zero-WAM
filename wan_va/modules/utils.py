@@ -1,7 +1,6 @@
 # Copyright 2024-2025 The Robbyant Team Authors. All rights reserved.
 from pathlib import Path
 
-import torch
 from diffusers import AutoencoderKLWan
 from transformers import (
     T5TokenizerFast,

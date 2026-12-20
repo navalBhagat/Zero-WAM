@@ -6,7 +6,6 @@ import hashlib
 import json
 import numpy as np
 from pathlib import Path
-from collections.abc import Callable
 import os
 from tqdm import tqdm
 from multiprocessing import Pool

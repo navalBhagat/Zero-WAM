@@ -1,4 +1,4 @@
-"""Train the residual adapter; preserve grouped splits and resumable checkpoints."""
+"""Train noise adapters; preserve grouped splits and resumable checkpoints."""
 
 from dataclasses import asdict
 import hashlib
@@ -8,7 +8,7 @@ import random
 
 import torch
 
-from .adapter import AdapterConfig, NoiseAdapter, adapter_state, restore_adapter
+from .adapter import AdapterConfig, adapter_state, build_adapter, restore_adapter
 from .dataset import SPLITS, load_example, load_examples as examples
 from .training_config import TrainingHyperparameters
 
@@ -152,7 +152,7 @@ def train(dataset, output, settings):
         ffn_width=settings.get("ffn_width", 0),
     )
     if settings["architecture"] == "zerowam_lora":
-        from .lora import LoRAConfig, LoRANoiseRefiner
+        from .lora import LoRAConfig
 
         config = LoRAConfig(
             backbone=settings["lora_backbone"],
@@ -161,13 +161,7 @@ def train(dataset, output, settings):
             alpha=settings.get("lora_alpha", 16.0),
             gradient_checkpointing=settings.get("gradient_checkpointing", True),
         )
-        model = LoRANoiseRefiner(config).to(device)
-    elif settings["architecture"] == "dit":
-        from .dit import NoiseFlowAdapter
-
-        model = NoiseFlowAdapter(config).to(device)
-    else:
-        model = NoiseAdapter(config).to(device)
+    model = build_adapter(config).to(device)
     if getattr(config, "embedding_width", 0):
         from .embedding import initialize_embedding
         from .records import file_sha256

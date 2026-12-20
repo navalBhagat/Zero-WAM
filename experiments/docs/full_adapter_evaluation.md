@@ -4,27 +4,8 @@ Run from `$ZERO_WAM_ROOT` after syncing the updated source. Planning freezes
 source hashes: finish syncing before planning and do not edit source while jobs
 are running. No training checkpoints or dataset tensors need to leave DAS6.
 
-## Sync the changed source
-
-Run locally from this repository, replacing the SSH host:
-
-```bash
-DAS6_LOGIN='pcurvo@YOUR_DAS6_HOST'
-DAS6_REPO='/var/scratch/pcurvo/nbhagat-workspace/src/Zero-WAM'
-rsync -avh --relative \
-  experiments/noiseicl/cli.py \
-  experiments/noiseicl/diagnostics.py \
-  experiments/noiseicl/inspection.py \
-  experiments/noiseicl/rollouts.py \
-  experiments/noiseicl/training_comparison.py \
-  wan_va/noise_inversion/diagnostics.py \
-  wan_va/noise_inversion/replay.py \
-  wan_va/noise_inversion/replay_preview.py \
-  experiments/docs/full_adapter_evaluation.md \
-  "$DAS6_LOGIN:$DAS6_REPO/"
-```
-
-Then use the following commands on DAS6.
+Sync the complete committed source with `git pull --ff-only` on DAS6 before
+planning. Avoid copying a hand-maintained subset of executable files.
 
 ## Training MSE plots (CPU)
 

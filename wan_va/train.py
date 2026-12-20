@@ -12,7 +12,6 @@ from torch.utils.data import DataLoader, DistributedSampler
 from tqdm import tqdm
 from torch.distributed.checkpoint.state_dict import (
     get_model_state_dict,
-    get_optimizer_state_dict,
     set_optimizer_state_dict,
     StateDictOptions,
 )
@@ -175,11 +174,9 @@ class Trainer:
             self.wandb.init(
                 entity=os.environ["WANDB_TEAM_NAME"],
                 project=os.getenv("WANDB_PROJECT", "va_robotwin"),
-                # dir=log_dir,
                 config=config,
                 mode="online",
                 name='test_lln'
-                # name=os.path.basename(os.path.normpath(job_config.job.dump_folder))
             )
             logger.info("WandB logging enabled")
         self.step = 0
@@ -735,11 +732,6 @@ class Trainer:
                 options=StateDictOptions(full_state_dict=True, cpu_offload=True),
             )
             state_dict_bf16 = _prepare_safetensors_state_dict(state_dict)
-            # optim_state = get_optimizer_state_dict(
-            #         self.transformer, self.optimizer,
-            #         options=StateDictOptions(full_state_dict=True, cpu_offload=True),
-            #     )
-
             # Only rank 0 saves the checkpoint
             if self.config.rank == 0:
                 checkpoint_dir = self.save_dir / f"checkpoint_step_{self.step}"
@@ -759,15 +751,6 @@ class Trainer:
                 config_dict.pop('_name_or_path', None)
                 with open(config_file, 'w') as f:
                     json.dump(config_dict, f, indent=2)
-
-                # # Save optimizer state and training metadata in PyTorch format
-                # training_state_path = checkpoint_dir / "training_state.pt"
-                # logger.info(f"Saving training state to {training_state_path}")
-                # torch.save({
-                #     'step': self.step,
-                #     'optimizer_state_dict': optim_state,
-                #     'config': vars(self.config),
-                # }, training_state_path)
 
                 logger.info(f"Checkpoint saved successfully at step {self.step}")
 

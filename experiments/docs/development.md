@@ -2,15 +2,17 @@
 
 - `wan_va/noise_inversion/online.py`: teacher/student context switching and actions.
 - `collection.py`, `solver.py`: fixed-history targets and numerical integration.
-- `adapter.py`: residual ViT/MLP, independent of backbone model imports.
+- `adapter.py`: shared patch geometry, residual ViT/MLP and adapter construction.
+- `dit.py`: time-conditioned velocity prediction and noise-space integration.
+- `training.py`: adapter objectives, grouped splits and resumable checkpoints.
 - `experiments/noiseicl/`: configuration, indexing, planning, submission, execution,
-  training and reporting, with no implicit submissions during imports/planning.
+  reporting and diagnostics, with no implicit submissions during imports/planning.
 - `experiments/runtime/`: atomic records, feasibility search, source snapshots and timing.
 - `experiments/scripts/clusters/`: existing Conda/workspace/module initialization.
 - `experiments/jobs/{das6,snellius}/`: resource requests only.
 - `wan_va/diagnostics/`: workload/FLOP accounting, independent of reward guidance.
 
-The non-guidance tests remain in `tests/` and `experiments/tests/`. Run pytest in
+Tests live in `tests/` and `experiments/tests/`. Run pytest in
 the installed inference/training environment; backbone/dataset tests additionally
 require the pinned Torch, Diffusers and LeRobot dependencies. CPU-only adapter,
 solver, grouping, metadata and orchestration tests avoid loading model weights.

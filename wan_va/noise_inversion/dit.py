@@ -5,7 +5,7 @@ import math
 import torch
 from torch import nn
 
-from .adapter import AdapterConfig, NoiseAdapter, SwiGLU
+from .adapter import AdapterConfig, PatchAdapter, SwiGLU
 
 
 def modulate(value, shift, scale):
@@ -45,7 +45,7 @@ class FlowBlock(nn.Module):
         return tokens + gate[:, None] * self.feedforward(value)
 
 
-class NoiseFlowAdapter(NoiseAdapter):
+class NoiseFlowAdapter(PatchAdapter):
     """Reuse adapter tokenization; train velocity and integrate only at inference.
 
     The paired straight path is x_t = (1-t) * corrected + t * original.
@@ -55,11 +55,7 @@ class NoiseFlowAdapter(NoiseAdapter):
     def __init__(self, config: AdapterConfig):
         if config.architecture != "dit" or config.flow_steps < 1:
             raise ValueError("DiT requires architecture='dit' and positive flow_steps")
-        # Initialize shared tokenizers without changing legacy ViT behavior.
-        from dataclasses import replace
-
-        super().__init__(replace(config, architecture="vit", layers=0))
-        self.config = config
+        super().__init__(config)
         self.blocks = nn.ModuleList(FlowBlock(config) for _ in range(config.layers))
         self.time = nn.Sequential(
             nn.Linear(config.width, config.width), nn.SiLU(),
@@ -69,9 +65,6 @@ class NoiseFlowAdapter(NoiseAdapter):
         self.final_modulation = nn.Sequential(nn.SiLU(), nn.Linear(config.width, 2 * config.width))
         nn.init.zeros_(self.final_modulation[-1].weight)
         nn.init.zeros_(self.final_modulation[-1].bias)
-        # Zero velocity gives identity transport before training.
-        nn.init.zeros_(self.output.weight)
-        nn.init.zeros_(self.output.bias)
 
     def encode_context(self, demo, robot, actions):
         dtype = self.input.weight.dtype
@@ -105,11 +98,7 @@ class NoiseFlowAdapter(NoiseAdapter):
             tokens = block(tokens, context, conditioning)
         shift, scale = self.final_modulation(conditioning).chunk(2, dim=-1)
         patches = self.output(modulate(self.final_norm(tokens), shift, scale))
-        batch, channels, frames, height, width = state.shape
-        p = self.config.patch
-        return patches.reshape(batch, frames, height // p, width // p, channels, p, p).permute(
-            0, 4, 1, 2, 5, 3, 6
-        ).reshape_as(state).float()
+        return self.unpatchify(patches, state.shape).float()
 
     def flow_loss(self, original, target, mask, demo, robot, actions, chunk=0):
         # One independent continuous uniform t per pair, resampled every visit.
