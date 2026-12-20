@@ -107,7 +107,7 @@ def report(directory, plots=False, campaigns=None):
     ):
         from .inspection import strength_report
 
-        return strength_report(directory)
+        return strength_report(directory, plots=plots)
     if (
         not campaigns
         and read_json(directory / "manifest.json", {}).get("stage") == "diagnostics"

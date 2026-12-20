@@ -126,7 +126,7 @@ def plan_strength_sweep(directory, source, scales=(0.0, 0.25, 0.5, 1.0), hours=3
     return manifest
 
 
-def strength_report(directory):
+def strength_report(directory, plots=False):
     from wan_va.noise_inversion.replay_inspection import summarize_strength
     from .reporting import campaign_rows
 
@@ -146,4 +146,8 @@ def strength_report(directory):
     write_csv(directory / "strength_tasks.csv", summary["tasks"])
     write_csv(directory / "strength_pairs.csv", summary.pop("pairs"))
     save_json(directory / "analysis.json", summary)
+    if plots:
+        from experiments.plots.strength import plot_strength
+
+        plot_strength(summary, results, directory)
     return summary
