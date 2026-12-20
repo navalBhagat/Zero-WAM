@@ -653,3 +653,27 @@ def test_direct_strength_rejects_bad_scales_before_writing(collection, tmp_path)
     with pytest.raises(ValueError, match="Include scales"):
         plan_diagnostics(tmp_path / "invalid", dataset, checkpoint, strength_scales=[0.25, 1])
     assert not (tmp_path / "invalid").exists()
+
+
+def test_frozen_test_replay_scales_and_four_method_report(collection, tmp_path):
+    from wan_va.noise_inversion.replay import summarize_replays
+
+    root, checkpoint = collection
+    cases, inputs = prepare_cases(root, checkpoint)
+    with patch("experiments.noiseicl.diagnostics.snapshot", return_value="digest"), patch(
+        "experiments.noiseicl.diagnostics.prepare_cases", return_value=(cases, inputs)
+    ) as prepare:
+        manifest = plan_diagnostics(
+            tmp_path / "frozen_test", root, checkpoint, split="test",
+            replay_scales=[0, 0.5, 1], contexts_per_task=1,
+        )
+    prepare.assert_called_once_with(root.resolve(), checkpoint.resolve(), 3, 1234, "test")
+    assert manifest["stage"] == "diagnostics"
+    assert manifest["diagnostics"]["scales"] == [0, 0.5, 1]
+    assert manifest["diagnostics"]["split"] == "test"
+    metrics = {name: dict(mse=value, relative_error=value) for name, value in (
+        ("oracle", 0.01), ("gaussian", 1), ("scale_0.5", 0.5), ("learned", 0.8),
+    )}
+    result = summarize_replays([dict(task="example", context="history", metrics=metrics)])
+    assert set(result["macro"]) == set(metrics)
+    assert result["macro"]["scale_0.5"]["mse"] == 0.5

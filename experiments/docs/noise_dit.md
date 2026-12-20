@@ -77,3 +77,25 @@ python experiments/scripts/noiseicl.py report \
 These are pilot settings, not tuned hyperparameters. Choose a walltime permitted
 by your cluster allocation. Full validation costs five model evaluations per
 pair, so extrapolating only the 32-pair overfit timing underestimates that cost.
+
+## Matched test replay after validation
+
+To compare Gaussian, validation-selected half strength, the direct endpoint and
+oracle on identical saved test cases:
+
+```bash
+python experiments/scripts/noiseicl.py diagnose \
+  --dataset "$DATASET" \
+  --checkpoint experiments/stages/dit512_full_10k/jobs/train/adapter.pt \
+  --directory experiments/stages/24_dit_test_replay \
+  --split test --replay-scales 0 0.5 1 \
+  --seed 7654321 --contexts-per-task 5 --repeats 3 --previews-per-task 1 \
+  --cluster das6 --hours 3
+```
+
+Submit the adapter job first (`submit --limit 1`), then submit the per-task replay
+jobs after it completes. `report` writes `replay_tasks.csv` and `analysis.json`;
+method `scale_0.5` is half strength and `learned` is full strength. All four
+conditions share history, teacher target and video/action noise. Oracle
+compatibility checks remain enabled. Frozen replay scales are evaluation
+conditions, not a test-set tuning sweep. Keep live strength validation-selected.

@@ -15,9 +15,6 @@ from .diagnostics import masked_mse, verify_inputs
 from .records import file_sha256, read_json, save_json
 from .solver import relative_error
 
-METHODS = ("oracle", "gaussian", "learned", "wrong_demo")
-
-
 def scaled_noises(tensors, predictions, scales):
     """Keep the seed fixed and vary only the predicted correction amplitude."""
     if (
@@ -102,10 +99,6 @@ def replay_pair(server, request):
             "Replay requires saved correct-demo and wrong-demo predictions"
         )
     if "scales" in request:
-        if request["preview"]:
-            raise ValueError(
-                "Strength sweep measures latents only; use existing diagnostic previews"
-            )
         noises = scaled_noises(tensors, predictions, request["scales"])
     target = tensors["target"].float()
     session = recorded_session(
@@ -180,9 +173,9 @@ def summarize_replays(results):
     rows = []
     for task, cases in sorted(tasks.items()):
         baseline = statistics.mean(case["metrics"]["gaussian"]["mse"] for case in cases)
-        methods = list(METHODS)
-        if all("same_demo" in case["metrics"] for case in cases):
-            methods.append("same_demo")
+        methods = list(cases[0]["metrics"])
+        if any(set(case["metrics"]) != set(methods) for case in cases):
+            raise ValueError("Replay cases must contain the same comparison methods")
         for method in methods:
             mse = statistics.mean(case["metrics"][method]["mse"] for case in cases)
             rows.append(

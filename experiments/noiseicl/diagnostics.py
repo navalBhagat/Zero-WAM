@@ -23,7 +23,14 @@ def plan_diagnostics(
     previews_per_task=1,
     split="val",
     strength_scales=None,
+    replay_scales=None,
 ):
+    if replay_scales is not None:
+        from .strength import validate_scales
+
+        validate_scales(replay_scales)
+        if strength_scales is not None:
+            raise ValueError("Choose frozen replay scales or validation strength tuning")
     if strength_scales is not None:
         from .strength import validate_scales
 
@@ -98,6 +105,8 @@ def plan_diagnostics(
     )
     if strength_scales is not None:
         spec.update(scales=list(strength_scales), reference_metrics={})
+    if replay_scales is not None:
+        spec.update(scales=list(replay_scales), reference_metrics={})
     manifest = dict(
         schema_version=1,
         stage="strength_sweep" if strength_scales is not None else "diagnostics",

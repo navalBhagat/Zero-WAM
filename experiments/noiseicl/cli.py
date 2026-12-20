@@ -125,6 +125,10 @@ def main():
     diagnostics = commands.add_parser(
         "diagnose", help="Plan held-out accuracy, demo swaps, and frozen-model replay"
     )
+    diagnostics.add_argument(
+        "--replay-scales", type=float, nargs="+",
+        help="Frozen replay strengths including 0 and 1; e.g. 0 0.5 1",
+    )
     diagnostics.add_argument("--split", choices=("val", "test"), default="val")
     diagnostics.add_argument("--dataset", type=Path, required=True)
     diagnostics.add_argument("--checkpoint", type=Path, required=True)
@@ -493,6 +497,7 @@ def main():
                 args.seed,
                 args.previews_per_task,
                 split=args.split,
+                replay_scales=args.replay_scales,
             )
             spec = manifest["diagnostics"]
             print(

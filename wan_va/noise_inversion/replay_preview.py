@@ -22,6 +22,7 @@ def write_preview(server, videos, path):
     labels = tuple(label for label in LABELS if label in videos)
     if "same_demo" in videos:
         labels += ("same_demo",)
+    labels += tuple(label for label in videos if label.startswith("scale_"))
     if "icl" in videos:
         labels = ("icl", "plus", "minus")
 
