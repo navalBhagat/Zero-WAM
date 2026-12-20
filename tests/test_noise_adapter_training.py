@@ -168,3 +168,40 @@ def test_resume_rejects_changed_optimizer_or_validation_settings(
     train(dataset, output, settings())
     with pytest.raises(ValueError, match="training settings changed"):
         train(dataset, output, settings(**change))
+
+
+def test_completed_campaign_extension_preserves_exact_resume(dataset, tmp_path, monkeypatch):
+    from experiments.noiseicl.config import Settings
+    from experiments.scripts.extend_noise_training import extend_training
+
+    source = tmp_path / "source"
+    output = source / "jobs/train"
+    config = Settings(
+        stage=5, training_only=True, architecture="dit", width=32, layers=1,
+        heads=4, train_steps=2, effective_batch=1,
+    )
+    summary = train(dataset, output, config.to_dict())
+    save_json(output / "summary.json", summary)
+    save_json(source / "manifest.json", dict(
+        stage="train", settings=config.to_dict(), jobs=[dict(
+            name="train", kind="train", dataset=str(dataset), submissions=[],
+        )],
+    ))
+    monkeypatch.setattr(
+        "experiments.noiseicl.planning.completed_collection", lambda path: dataset
+    )
+    extended = tmp_path / "extended"
+    assert extend_training(source, extended, 2, 3, True) == 4
+    from wan_va.noise_inversion.records import read_json
+
+    planned = read_json(extended / "manifest.json")
+    assert planned["settings"]["train_steps"] == 4
+    assert not (extended / "jobs/train/summary.json").exists()
+    train(dataset, extended / "jobs/train", planned["settings"])
+    train(dataset, tmp_path / "continuous", {**config.to_dict(), "train_steps": 4})
+    resumed = torch.load(extended / "jobs/train/latest.pt", weights_only=False)
+    continuous = torch.load(tmp_path / "continuous/latest.pt", weights_only=False)
+    for key, value in resumed["model"].items():
+        assert torch.equal(value, continuous["model"][key])
+    assert torch.equal(resumed["torch_rng"], continuous["torch_rng"])
+    assert read_json(source / "manifest.json")["settings"]["train_steps"] == 2

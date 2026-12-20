@@ -43,3 +43,22 @@ and RNG state. Changed architecture, data or training settings require a fresh
 output directory. Expected average dataset passes are `steps * batch / train_pairs`;
 pairs are sampled with replacement. Measure GPU time before setting a full-run
 walltime; endpoint validation can be expensive, especially for flow adapters.
+
+## Extend a completed training-only run
+
+Create a fresh campaign that preserves `latest.pt` (optimizer/RNG state),
+`adapter.pt` (best checkpoint) and the existing training log:
+
+```bash
+python experiments/scripts/extend_noise_training.py \
+  --directory experiments/stages/dit512_full_pilot \
+  --output experiments/stages/dit512_full_10k \
+  --additional-steps 5000 --hours 6 --skip-dataset-audit
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/dit512_full_10k --limit 1
+```
+
+The extension inherits the original dataset and training hyperparameters. It
+records the source checkpoint hash in `continued_from.json`, snapshots current
+code, and leaves the original campaign untouched. Only use the audit skip flag
+for an unchanged dataset. The training loader still checks resume compatibility.
