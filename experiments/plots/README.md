@@ -37,3 +37,18 @@ DC is included and its energy fraction reported separately. Frequency radius is
 in units of axial Nyquist; corner modes extend to sqrt(2). Empty radial bins are
 gaps. This measures latent spatial structure, not temporal frequency or behavioral
 importance. Mixed spatial resolutions are rejected; analyze them separately.
+
+## Replay and live evaluation
+
+`noiseicl.py report --directory CAMPAIGN --plots` generates CPU figures without
+rerunning inference:
+
+- Diagnostic/test replay: `replay_comparison.png` (equal-task video MSE and
+  Gaussian-relative reduction), `replay_tasks.png` (per-task reductions).
+- Seen/unseen rollouts: `success.png` (per-task matched success) and
+  `success_summary.png` (equal-task success, completion counts and paired
+  rescues/regressions against Gaussian).
+
+Incomplete live combinations are excluded from success denominators. These are
+descriptive plots; repeated noise seeds do not constitute independent scenes.
+`learned` in replay reports is full strength; `scale_0.5` is half strength.

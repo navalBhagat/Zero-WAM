@@ -114,7 +114,7 @@ def report(directory, plots=False, campaigns=None):
     ):
         from .diagnostics import diagnostic_report
 
-        return diagnostic_report(directory)
+        return diagnostic_report(directory, plots=plots)
     if campaigns:
         manifest, rows, timings = combined_rows(campaigns, directory)
     else:
@@ -279,40 +279,7 @@ def report(directory, plots=False, campaigns=None):
         ),
     )
     if plots and tables:
-        import matplotlib
+        from experiments.plots.evaluation import plot_rollouts
 
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-
-        tasks = list(dict.fromkeys(row["task"] for row in tables))
-        methods = list(dict.fromkeys(row["method"] for row in tables))
-        fig, ax = plt.subplots(figsize=(max(9, len(tasks) * 1.3), 5))
-        width = 0.8 / len(methods)
-        for offset, method in enumerate(methods):
-            values = [
-                next(
-                    r["success_percent"]
-                    for r in tables
-                    if r["task"] == task and r["method"] == method
-                )
-                for task in tasks
-            ]
-            ax.bar(
-                [i + offset * width for i in range(len(tasks))],
-                [float("nan") if v is None else v for v in values],
-                width,
-                label=method,
-            )
-        ax.set_xticks(
-            [i + width * (len(methods) - 1) / 2 for i in range(len(tasks))],
-            tasks,
-            rotation=30,
-            ha="right",
-        )
-        ax.set_ylabel("Success among completed matched episodes (%)")
-        ax.set_ylim(0, 105)
-        ax.legend()
-        fig.tight_layout()
-        fig.savefig(directory / "success.png", dpi=160)
-        plt.close(fig)
+        plot_rollouts(tables, directory, manifest.get("split"))
     return dict(jobs=timings, success=tables, collection=quality)

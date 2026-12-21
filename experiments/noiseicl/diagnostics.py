@@ -121,7 +121,7 @@ def plan_diagnostics(
     return manifest
 
 
-def diagnostic_report(directory):
+def diagnostic_report(directory, plots=False):
     from wan_va.noise_inversion.replay import summarize_replays
 
     directory = Path(directory)
@@ -163,4 +163,8 @@ def diagnostic_report(directory):
         write_csv(directory / "noise_tasks.csv", adapter["tasks"])
     write_csv(directory / "replay_tasks.csv", summary["replay"]["tasks"])
     save_json(directory / "analysis.json", summary)
+    if plots:
+        from experiments.plots.evaluation import plot_replay
+
+        plot_replay(summary, directory)
     return summary
