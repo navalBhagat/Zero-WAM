@@ -74,6 +74,27 @@ def plot_replay(summary, directory):
     plt.close(fig)
 
 
+def rescue_regression_axes(ax, tables):
+    """Paired outcome changes against the Gaussian baseline."""
+    from matplotlib.ticker import MaxNLocator
+
+    methods = list(dict.fromkeys(
+        row["method"] for row in tables if row["method"] not in ("control", "gaussian")
+    ))
+    positions = list(range(len(methods)))
+    for offset, key, label in ((-0.18, "rescues", "Rescues"), (0.18, "regressions", "Regressions")):
+        counts = [sum(row[key] for row in tables if row["method"] == method) for method in methods]
+        bars = ax.bar([i + offset for i in positions], counts, 0.36, label=label)
+        ax.bar_label(bars, padding=3)
+    ax.set_xticks(positions, [LABELS.get(method, method) for method in methods])
+    ax.set_title("Rescues and regressions relative to Gaussian")
+    ax.set_ylabel("Matched episode count")
+    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.set_ylim(0, max(1, ax.get_ylim()[1]) * 1.15)
+    ax.legend()
+    ax.grid(axis="y", alpha=0.2)
+
+
 def plot_rollouts(tables, directory, split=None):
     if not tables:
         return
@@ -97,13 +118,15 @@ def plot_rollouts(tables, directory, split=None):
     axes[0].bar(labels, values)
     axes[0].set_ylabel("Equal-task success (%)")
     axes[0].set_ylim(0, 105)
-    positions = list(range(len(methods)))
-    axes[1].bar([i - 0.18 for i in positions], [sum(r["rescues"] for r in tables if r["method"] == m) for m in methods], 0.36, label="Rescues")
-    axes[1].bar([i + 0.18 for i in positions], [sum(r["regressions"] for r in tables if r["method"] == m) for m in methods], 0.36, label="Regressions")
-    axes[1].set_xticks(positions, [LABELS.get(m, m) for m in methods])
-    axes[1].set_ylabel("Matched episode counts vs Gaussian")
-    axes[1].legend()
+    rescue_regression_axes(axes[1], tables)
     fig.suptitle("Descriptive results; repeated noise seeds are not independent scenes")
     fig.tight_layout()
     fig.savefig(Path(directory) / "success_summary.png", dpi=180)
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(6, 4))
+    rescue_regression_axes(ax, tables)
+    fig.tight_layout()
+    for extension in ("png", "pdf"):
+        fig.savefig(Path(directory) / f"rescues_regressions.{extension}", dpi=200)
     plt.close(fig)
