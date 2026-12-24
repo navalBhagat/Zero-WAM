@@ -96,3 +96,33 @@ rsync -avh --progress \
 ```
 
 Keep the held-out test data and seven unseen tasks out of development choices.
+
+## Rerun only the learned method with existing controls
+
+Use `rerun-learned` to compare a new checkpoint/strength on a completed campaign's
+accepted scenes, demonstrations and instructions. The planner copies only small
+ICL/Gaussian/oracle episode records, chunk logs and scene receipts into a fresh
+campaign. Their original paths and source digest are retained as provenance.
+Only new learned episodes launch the client; missing reused controls fail rather
+than being rerun. Runtime checks require matching backbone path, precision,
+video/action sampling steps, frame chunk size and sampling seed.
+
+```bash
+python experiments/scripts/noiseicl.py rerun-learned \
+  --source experiments/stages/26_dit_seen_rollouts \
+  --checkpoint experiments/stages/11_full_compare/200m/jobs/train/adapter.pt \
+  --directory experiments/stages/27_vit200m_seen_half \
+  --scale 0.5 --hours 3
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/27_vit200m_seen_half --limit 1
+# After checking the first completed learned episode:
+python experiments/scripts/noiseicl.py submit \
+  --directory experiments/stages/27_vit200m_seen_half --limit 100 --max-concurrent 2
+python experiments/scripts/noiseicl.py report \
+  --directory experiments/stages/27_vit200m_seen_half --plots
+```
+
+Keep the source campaign available. Reported controls are historical reuse,
+not newly run replications, and simulator physics is not guaranteed bitwise
+identical. New campaign timing counts only its own execution, excluding historical
+control cost. The source must retain its per-task `trials/TASK/scenes.json` files.

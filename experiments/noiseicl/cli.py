@@ -192,6 +192,14 @@ def main():
     rollout.add_argument("--seed", type=int, default=1234)
     rollout.add_argument("--scale", type=float, default=0.25)
     rollout.add_argument("--hours", type=float, default=3)
+    rerun = commands.add_parser(
+        "rerun-learned", help="Run only learned episodes, reusing completed matched controls"
+    )
+    rerun.add_argument("--source", type=Path, required=True)
+    rerun.add_argument("--checkpoint", type=Path, required=True)
+    rerun.add_argument("--directory", type=Path, required=True)
+    rerun.add_argument("--scale", type=float, default=0.5)
+    rerun.add_argument("--hours", type=float, default=3)
     unseen = commands.add_parser("unseen-rollouts", help="Plan fixed-scene multi-noise-seed held-out evaluation")
     unseen.add_argument("--training", type=Path, required=True)
     unseen.add_argument("--directory", type=Path, required=True)
@@ -425,6 +433,14 @@ def main():
             print(json.dumps(repair_rollouts(
                 args.directory, args.hours, args.episode_timeout
             ), indent=2))
+        elif args.command == "rerun-learned":
+            from .learned_rerun import plan_learned_rerun
+
+            manifest = plan_learned_rerun(
+                args.directory, args.source, args.checkpoint, args.scale, args.hours,
+            )
+            print(f"Planned {len(manifest['jobs'])} learned-only episodes; "
+                  "ICL/Gaussian/oracle controls reused. No submission.")
         elif args.command == "rollouts":
             from .rollouts import plan_rollouts
 

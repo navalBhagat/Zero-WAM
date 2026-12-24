@@ -273,6 +273,10 @@ def report(directory, plots=False, campaigns=None):
             macro_success=macros,
             collection=quality,
             measured_gpu_hours=sum(t["gpu_hours"] for t in timings),
+            **({
+                "reused_controls_from": manifest["reused_controls_from"],
+                "reused_control_episodes": sum(bool(row.get("reused_from")) for row in rows),
+            } if manifest.get("reused_controls_from") else {}),
             source_campaigns=(
                 [str(Path(p).resolve()) for p in campaigns] if campaigns else None
             ),

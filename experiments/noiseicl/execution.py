@@ -60,6 +60,8 @@ def evaluate(campaign, manifest, job):
             try:
                 episode = read_episode(directory)
             except (OSError, ValueError, KeyError):
+                if method in job.get("reused_controls", {}):
+                    raise ValueError(f"Reused control is missing or invalid: {directory}")
                 archive(directory)
                 directory.mkdir(parents=True)
                 env = dict(
@@ -154,6 +156,10 @@ def evaluate(campaign, manifest, job):
                 not metadata["use_icl"] or metadata.get("policy_perturbation") != policy_perturbation
             ):
                 raise ValueError("Unexpected policy perturbation or missing ICL")
+            if method == "learned" and job.get("reference_sampler"):
+                if any(metadata.get(key) != value
+                       for key, value in job["reference_sampler"].items()):
+                    raise ValueError("Learned rerun sampler differs from reused controls")
             records = [
                 json.loads(line)
                 for line in (directory / "noise/chunks.jsonl").read_text().splitlines()
@@ -193,6 +199,8 @@ def evaluate(campaign, manifest, job):
                     else None
                 ),
             )
+            if method in job.get("reused_controls", {}):
+                outcomes[method]["reused_from"] = job["reused_controls"][method]
             save_json(
                 trial / "summary.json",
                 dict(task=job["task"], scene=accepted, methods=outcomes),
