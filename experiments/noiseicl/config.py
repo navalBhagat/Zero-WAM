@@ -21,6 +21,14 @@ PRETRAINED_ADAPTER_PRESETS = {
     "zerowam200m": dict(
         width=1024, layers=9, heads=16, embedding_width=3072, ffn_width=4352
     ),
+    "zerowam-dit512": dict(
+        architecture="dit", width=512, layers=8, heads=8,
+        embedding_width=3072, ffn_width=2048,
+    ),
+    "zerowam-dit200m": dict(
+        architecture="dit", width=1024, layers=6, heads=16,
+        embedding_width=3072, ffn_width=4352,
+    ),
 }
 
 

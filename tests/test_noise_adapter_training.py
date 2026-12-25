@@ -113,13 +113,15 @@ def test_resume_rejects_changed_batch_or_overfit_subset(dataset, tmp_path):
         train(dataset, tmp_path / "overfit", settings(overfit_pairs=100))
 
 
-def test_training_initializes_and_preserves_exported_embedding(dataset, tmp_path):
+@pytest.mark.parametrize("architecture", ["vit", "dit"])
+def test_training_initializes_and_preserves_exported_embedding(dataset, tmp_path, architecture):
     from wan_va.noise_inversion.records import file_sha256
 
     export = tmp_path / "embedding.pt"
     weight, bias = torch.randn(24, 192), torch.randn(24)
     torch.save(dict(weight=weight, bias=bias), export)
     config = settings(
+        architecture=architecture,
         embedding_width=24,
         ffn_width=64,
         patch_embedding=str(export),

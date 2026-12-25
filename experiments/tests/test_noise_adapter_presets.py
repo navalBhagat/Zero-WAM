@@ -10,7 +10,8 @@ from experiments.noiseicl.cli import main
 
 @pytest.mark.parametrize(
     "preset,width,layers,heads",
-    [("zerowam44m", 512, 8, 8), ("zerowam200m", 1024, 9, 16)],
+    [("zerowam44m", 512, 8, 8), ("zerowam200m", 1024, 9, 16),
+     ("zerowam-dit512", 512, 8, 8), ("zerowam-dit200m", 1024, 6, 16)],
 )
 def test_pretrained_cli_preserves_dataset_and_embedding(
     tmp_path, monkeypatch, preset, width, layers, heads
@@ -31,6 +32,7 @@ def test_pretrained_cli_preserves_dataset_and_embedding(
     settings = plan.call_args.args[1]
     settings.validate()
     assert (settings.width, settings.layers, settings.heads) == (width, layers, heads)
+    assert settings.architecture == ("dit" if preset.startswith("zerowam-dit") else "vit")
     assert settings.embedding_width == 3072
     assert settings.patch_embedding == str(embedding)
     assert plan.call_args.args[3] == dataset

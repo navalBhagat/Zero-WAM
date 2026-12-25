@@ -267,8 +267,15 @@ def main():
             if args.adapter_preset == "zerowam-lora" and args.architecture != "vit":
                 raise ValueError("LoRA reuses the pretrained transformer; omit --architecture mlp")
             preset = PRETRAINED_ADAPTER_PRESETS.get(args.adapter_preset, {})
-            if preset and (args.stage != 5 or args.architecture != "vit"):
-                raise ValueError(f"{args.adapter_preset} is a stage-5 ViT training preset")
+            preset_architecture = preset.get("architecture", "vit")
+            if preset and (
+                args.stage != 5
+                or args.architecture not in ("vit", preset_architecture)
+            ):
+                raise ValueError(
+                    f"{args.adapter_preset} requires stage 5 and "
+                    f"architecture {preset_architecture}"
+                )
             if preset and not args.patch_embedding:
                 raise ValueError(
                     f"{args.adapter_preset} requires --patch-embedding exported from Zero-WAM"
@@ -297,7 +304,8 @@ def main():
                 effective_batch=args.batch,
                 architecture=(
                     "zerowam_lora"
-                    if args.adapter_preset == "zerowam-lora" else args.architecture
+                    if args.adapter_preset == "zerowam-lora"
+                    else preset.get("architecture", args.architecture)
                 ),
                 lora_backbone=(
                     str(args.lora_backbone.resolve()) if args.lora_backbone else None
